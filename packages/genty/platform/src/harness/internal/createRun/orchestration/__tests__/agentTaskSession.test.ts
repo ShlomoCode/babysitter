@@ -216,6 +216,20 @@ describe("delegated agent task sessions", () => {
     expect(JSON.parse(await fs.readFile(path.join(root, "tasks", "effect-1", "session.json"), "utf8"))).toMatchObject({ sessionId: "author-session" });
   });
 
+  it("continues the session a task names when the run has no folder to save it in", async () => {
+    const root = await workspace();
+    await writeTranscript(root, "codex", "author-session");
+    const client = clientWithRuns([{ events: events(event("session_start", { sessionId: "author-session" }), event("text_delta", { text: '{"status":"repaired"}' })), exitCode: 0 }]);
+    vi.mocked(getAgentMuxClient).mockResolvedValue(client);
+    const task = action();
+    (task.taskDef as { execution: Record<string, unknown> }).execution.resumeSessionId = "author-session";
+
+    const result = await invokeAgentHarness(task, "codex", "repair prompt", {});
+
+    expect(result).toMatchObject({ status: "ok", value: { status: "repaired" } });
+    expect(runOptions(client)).toMatchObject([{ sessionId: "author-session" }]);
+  });
+
   it("runs a fresh agent when the named session has no transcript or does not resume", async () => {
     const root = await workspace();
     await writeTranscript(root, "claude-code", "broken-session");

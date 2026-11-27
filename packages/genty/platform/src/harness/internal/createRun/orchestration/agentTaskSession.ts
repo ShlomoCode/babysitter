@@ -40,6 +40,9 @@ async function persistSession(file: string, session: TaskSession): Promise<void>
     await handle.close();
   }
   await fs.rename(temporary, file);
+  // Windows cannot flush a directory opened read-only (FlushFileBuffers needs write access), and
+  // NTFS journals the rename itself.
+  if (process.platform === "win32") return;
   const directory = await fs.open(dir, "r");
   try {
     await directory.sync();
@@ -55,12 +58,13 @@ export async function invokeAgentTaskSession(
   taskDef: Record<string, unknown>,
   taskDir?: string,
 ): Promise<HarnessInvokeResult> {
-  if (!taskDir || !supportsTaskSessionResume(harness)) return invokeHarness(harness, options);
-  const file = path.join(taskDir, "session.json");
+  if (!supportsTaskSessionResume(harness)) return invokeHarness(harness, options);
+  // Without a task folder nothing is saved for a replay, but a named session is still continued.
+  const file = taskDir ? path.join(taskDir, "session.json") : undefined;
   let saved: TaskSession | undefined;
   try {
-    const candidate = JSON.parse(await fs.readFile(file, "utf8")) as TaskSession;
-    if (candidate.harness === harness && typeof candidate.sessionId === "string" &&
+    const candidate = file ? JSON.parse(await fs.readFile(file, "utf8")) as TaskSession : undefined;
+    if (candidate && candidate.harness === harness && typeof candidate.sessionId === "string" &&
         typeof candidate.startedAt === "string" && await hasTranscript(harness, candidate.sessionId)) {
       saved = candidate;
     }
@@ -68,10 +72,12 @@ export async function invokeAgentTaskSession(
     // Missing/corrupt metadata or an unavailable local transcript starts a fresh task.
   }
   const onSessionStart = async (sessionId: string): Promise<void> => {
-    await persistSession(file, {
-      harness, sessionId,
-      startedAt: saved?.sessionId === sessionId ? saved.startedAt : new Date().toISOString(),
-    });
+    if (file) {
+      await persistSession(file, {
+        harness, sessionId,
+        startedAt: saved?.sessionId === sessionId ? saved.startedAt : new Date().toISOString(),
+      });
+    }
     await options.onSessionStart?.(sessionId);
   };
   if (saved) {

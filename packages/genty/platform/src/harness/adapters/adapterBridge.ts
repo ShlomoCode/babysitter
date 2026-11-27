@@ -121,6 +121,12 @@ const NATIVE_OUTPUT_SCHEMA: Readonly<Record<string, "structured-output" | "final
  */
 const SCHEMA_REJECTION = /json[-_ ]?schema|output[-_ ]?schema|input_schema|response_format/i;
 
+/**
+ * Codex prints this on stderr before it opens a session, and it arrives as a text delta: it is not
+ * the agent working, so a resume that fails after it still falls back to a fresh run.
+ */
+const CODEX_STDIN_NOTICE = /^\s*Reading additional input from stdin\.*\s*$/;
+
 export async function invokeViaAgentMux(
   client: AgentMuxClient,
   harness: string,
@@ -210,9 +216,10 @@ export async function invokeViaAgentMux(
           throw error;
         }
       }
+      const text = rawEvent.delta || rawEvent.text || rawEvent.accumulated;
       if (rawEvent.type === "tool_call_start" || rawEvent.type === "tool_result" ||
           ((rawEvent.type === "text_delta" || rawEvent.type === "thinking_delta") &&
-            Boolean(rawEvent.delta || rawEvent.text || rawEvent.accumulated))) {
+            Boolean(text) && !CODEX_STDIN_NOTICE.test(String(text)))) {
         madeProgress = true;
       }
       if (rawEvent.type === "tool_call_start" || rawEvent.type === "tool_result") usedTools = true;
