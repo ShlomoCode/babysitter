@@ -274,4 +274,49 @@ describe("delegated agent task sessions", () => {
     expect(abort).toHaveBeenCalledOnce();
     expect(vi.mocked(client.run)).toHaveBeenCalledOnce();
   });
+
+  it("does not resume a saved session recorded for another effect", async () => {
+    const root = await workspace();
+    const taskDir = path.join(root, "tasks", "effect-1");
+    await fs.mkdir(taskDir, { recursive: true });
+    await fs.writeFile(path.join(taskDir, "session.json"), JSON.stringify({
+      harness: "codex", sessionId: "foreign", startedAt: new Date().toISOString(),
+      runId: path.basename(root), effectId: "effect-2",
+    }));
+    await writeTranscript(root, "codex", "foreign");
+    const client = clientWithRuns([
+      { events: events(event("session_start", { sessionId: "own" }), event("text_delta", { text: '{"status":"fresh"}' })), exitCode: 0 },
+    ]);
+    vi.mocked(getAgentMuxClient).mockResolvedValue(client);
+
+    await invokeAgentHarness(action(), "codex", "original task prompt", { runDir: root });
+
+    expect(runOptions(client)[0]).not.toHaveProperty("sessionId", "foreign");
+    expect(JSON.parse(await fs.readFile(path.join(taskDir, "session.json"), "utf8")))
+      .toMatchObject({ sessionId: "own", runId: path.basename(root), effectId: "effect-1" });
+  });
+
+  it("joins the running agent when the same effect is invoked again", async () => {
+    const root = await workspace();
+    const started = deferred();
+    const release = deferred();
+    async function* slowRun(): AsyncGenerator<AdapterAgentEvent> {
+      yield event("session_start", { sessionId: "live" });
+      started.resolve();
+      await release.promise;
+      yield event("text_delta", { text: '{"status":"done"}' });
+    }
+    const client = clientWithRuns([{ events: slowRun(), exitCode: 0 }]);
+    vi.mocked(getAgentMuxClient).mockResolvedValue(client);
+    await writeTranscript(root, "codex", "live");
+
+    const first = invokeAgentHarness(action(), "codex", "original task prompt", { runDir: root });
+    await started.promise;
+    const second = invokeAgentHarness(action(), "codex", "original task prompt", { runDir: root });
+    release.resolve();
+
+    expect((await second).value).toEqual({ status: "done" });
+    expect((await first).value).toEqual({ status: "done" });
+    expect(vi.mocked(client.run)).toHaveBeenCalledOnce();
+  });
 });

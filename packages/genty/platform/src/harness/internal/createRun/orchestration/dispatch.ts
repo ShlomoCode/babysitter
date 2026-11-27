@@ -201,6 +201,8 @@ function getDispatchConcurrency(group: IndexedAction[]): number {
 export type StreamingDispatcher = {
   /** Effects started and not yet returned by next(). */
   readonly size: number;
+  /** Whether the effect was started and not yet returned by next(). */
+  has(effectId: string): boolean;
   /** Starts every action that is not already running. */
   start(actions: EffectAction[]): void;
   /**
@@ -243,6 +245,9 @@ export function createStreamingDispatcher(
     get size() {
       return running.size;
     },
+    has(effectId) {
+      return running.has(effectId);
+    },
     start(actions) {
       actions.filter((action) => !running.has(action.effectId)).forEach(launch);
     },
@@ -262,4 +267,51 @@ export function createStreamingDispatcher(
       finished.length = 0;
     },
   };
+}
+
+export type IterationDispatchOptions = {
+  dispatcher: StreamingDispatcher;
+  actions: EffectAction[];
+  /** Whether these actions may run beside each other (each in its own process). */
+  concurrent: boolean;
+  resolveAction(action: EffectAction): Promise<ResolveEffectResult>;
+  commitAction(commit: EffectDispatchCommit): Promise<void>;
+};
+
+/**
+ * Runs one orchestration iteration's pending effects and returns the ones recorded.
+ *
+ * The replayed process asks again for every effect without a result, including those the
+ * streaming dispatcher still runs from an earlier iteration. An iteration that runs inline
+ * (a shell or internal effect is pending) must skip those: starting one again launches a
+ * second agent for the same effect, which resumes the first agent's live session.
+ */
+export async function dispatchIterationEffects(
+  options: IterationDispatchOptions,
+): Promise<EffectDispatchCommit[]> {
+  const { dispatcher } = options;
+  const finished: EffectDispatchCommit[] = [];
+  const idle = options.actions.filter((action) => !dispatcher.has(action.effectId));
+  if (options.concurrent || idle.length === 0) {
+    // Start what is not running yet, then record the first effects to finish and replay the
+    // process, so a slow effect never holds back the next step of another branch.
+    dispatcher.start(idle);
+    for (const commit of await dispatcher.next()) {
+      // A "pending" result means the effect was emitted for the host, not run.
+      if (commit.result.status === "pending") continue;
+      finished.push(commit);
+      await options.commitAction(commit);
+    }
+    return finished;
+  }
+  await dispatchEffectActions({
+    actions: idle,
+    concurrentEffects: false,
+    resolveAction: options.resolveAction,
+    commitAction: async (commit) => {
+      finished.push(commit);
+      await options.commitAction(commit);
+    },
+  });
+  return finished;
 }

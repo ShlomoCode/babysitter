@@ -39,7 +39,7 @@ import {
 } from "./effects";
 import {
   createStreamingDispatcher,
-  dispatchEffectActions,
+  dispatchIterationEffects,
   harnessSupportsConcurrentEffects,
   type EffectDispatchCommit,
 } from "./dispatch";
@@ -265,35 +265,19 @@ export async function runExternalOrchestrationPhase(args: RunOrchestrationPhaseA
         const concurrentEffects =
           harnessSupportsConcurrentEffects(args.selectedHarnessName, args.discovered) ||
           actionsRunInSeparateProcesses(result.nextActions, args);
-        let finished: EffectDispatchCommit[];
-        if (concurrentEffects) {
-          // Start what is not running yet, then record the first effects to
-          // finish and replay the process, so a slow effect never holds back
-          // the next step of another branch.
-          dispatcher.start(result.nextActions);
-          finished = await dispatcher.next();
-          for (const commit of finished) {
-            // A "pending" result means the effect was emitted for the host, not run.
-            if (commit.result.status !== "pending") await commitAction(commit);
-          }
-        } else {
-          finished = [];
-          await dispatchEffectActions({
-            actions: result.nextActions,
-            concurrentEffects: false,
-            resolveAction: (action) => resolveExternalAction({
-              action,
-              args,
-              state,
-              registerPiSession,
-              shutdownPiSession,
-            }),
-            commitAction: async (commit) => {
-              finished.push(commit);
-              await commitAction(commit);
-            },
-          });
-        }
+        const finished = await dispatchIterationEffects({
+          dispatcher,
+          actions: result.nextActions,
+          concurrent: concurrentEffects,
+          resolveAction: (action) => resolveExternalAction({
+            action,
+            args,
+            state,
+            registerPiSession,
+            shutdownPiSession,
+          }),
+          commitAction,
+        });
         emitProgress(
           {
             phase: "2",

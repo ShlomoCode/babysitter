@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { EffectAction } from "../../../../../types";
-import { createStreamingDispatcher, dispatchEffectActions } from "../dispatch";
+import { createStreamingDispatcher, dispatchEffectActions, dispatchIterationEffects } from "../dispatch";
 
 function makeAction(
   effectId: string,
@@ -230,5 +230,40 @@ describe("createStreamingDispatcher", () => {
 
     expect(commit.result.status).toBe("error");
     expect(commit.result.error?.message).toBe("429 Too Many Requests");
+  });
+});
+
+describe("dispatchIterationEffects", () => {
+  test("an inline iteration does not start an effect the stream still runs", async () => {
+    const agent = deferred<{ status: "ok" }>();
+    const other = deferred<{ status: "ok" }>();
+    const starts: string[] = [];
+    const resolveAction = (action: EffectAction) => {
+      starts.push(action.effectId);
+      if (action.effectId === "agent") return agent.promise;
+      if (action.effectId === "other") return other.promise;
+      return Promise.resolve({ status: "ok" as const });
+    };
+    const dispatcher = createStreamingDispatcher(resolveAction);
+    const committed: string[] = [];
+    const iterate = (actions: EffectAction[], concurrent: boolean) => dispatchIterationEffects({
+      dispatcher, actions, concurrent, resolveAction,
+      commitAction: async (commit) => { committed.push(commit.action.effectId); },
+    });
+
+    // Two agents run concurrently; the other one finishes first.
+    const first = iterate([makeAction("agent"), makeAction("other")], true);
+    other.resolve({ status: "ok" });
+    await first;
+    // The replay asks for the still-running agent beside a shell effect, so it runs inline.
+    await iterate([makeAction("agent"), { ...makeAction("shell"), kind: "shell" }], false);
+    expect(starts).toEqual(["agent", "other", "shell"]);
+
+    // With only the running agent left, the iteration waits for it instead of starting it.
+    const last = iterate([makeAction("agent")], false);
+    agent.resolve({ status: "ok" });
+    await last;
+    expect(starts).toEqual(["agent", "other", "shell"]);
+    expect(committed).toEqual(["other", "shell", "agent"]);
   });
 });
