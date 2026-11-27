@@ -145,13 +145,18 @@ export function extractJsonObjectFromText(text: string, wantObject = false): str
   let from = 0;
   for (let tries = 0, candidate = balanced; candidate && tries < 50; tries += 1) {
     const at = source.indexOf(candidate, from);
+    let parsed: unknown;
+    let valid = true;
     try {
-      if (fits(JSON.parse(candidate))) return candidate;
-      throw new Error("not the expected kind");
+      parsed = JSON.parse(candidate);
     } catch {
-      from = at + 1;
-      candidate = extractFirstBalancedJson(source, from);
+      valid = false;
     }
+    if (valid && fits(parsed)) return candidate;
+    // Braces that are not JSON may open a real value inside them; a value of the wrong kind
+    // (an array in a log line) is skipped whole, so an object nested in it is not taken.
+    from = valid ? at + candidate.length : at + 1;
+    candidate = extractFirstBalancedJson(source, from);
   }
   // The answer usually comes last: try the values that start nearest the end.
   for (let tries = 0, pos = source.lastIndexOf("{"); pos >= 0 && tries < 50; tries += 1, pos = source.lastIndexOf("{", pos - 1)) {

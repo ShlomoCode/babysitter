@@ -44,6 +44,11 @@ describe("coerceAgentResultValue", () => {
     expect(coerceAgentResultValue(taskDef, output)).toEqual({ status: "success" });
   });
 
+  it("does not take an object nested in an array that comes before the answer", () => {
+    const output = 'queue: [{"status":"pending"}]\n{"status":"done"}';
+    expect(coerceAgentResultValue(taskDef, output)).toEqual({ status: "done" });
+  });
+
   it("passes through raw output when no outputSchema is declared", () => {
     expect(coerceAgentResultValue({ agent: {} }, "plain text")).toBe("plain text");
   });
