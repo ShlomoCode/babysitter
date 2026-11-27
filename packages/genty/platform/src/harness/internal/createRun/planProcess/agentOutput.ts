@@ -87,8 +87,9 @@ export function buildStructuredAgentOutputInstructions(agent: Record<string, unk
  * contains braces) which the naive first-brace/last-brace slice mishandles —
  * the prior cause of "invalid JSON" coercion loops.
  */
-function extractFirstBalancedJson(text: string): string | null {
-  const open = text.search(/[{[]/);
+function extractFirstBalancedJson(text: string, from = 0): string | null {
+  const rel = text.slice(from).search(/[{[]/);
+  const open = rel < 0 ? -1 : from + rel;
   if (open < 0) {
     return null;
   }
@@ -123,7 +124,8 @@ function extractFirstBalancedJson(text: string): string | null {
   return null;
 }
 
-export function extractJsonObjectFromText(text: string): string | null {
+export function extractJsonObjectFromText(text: string, wantObject = false): string | null {
+  const fits = (value: unknown) => !wantObject || (value !== null && typeof value === "object" && !Array.isArray(value));
   const trimmed = text.trim();
   if (!trimmed) {
     return null;
@@ -134,7 +136,32 @@ export function extractJsonObjectFromText(text: string): string | null {
   // markdown after a complete JSON object does not corrupt the parse.
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const source = fenced?.[1]?.trim() ?? trimmed;
+  // Log noise before the answer can hold braces that are not JSON (a tool's
+  // "AuthRequiredError { www_authenticate_header: ... }" line): skip a balanced
+  // value that does not parse and try the next one.
   const balanced = extractFirstBalancedJson(source);
+  // Track the position explicitly: indexOf would find an earlier copy of a repeated
+  // value and loop forever. At most 50 tries, so a huge output cannot stall the run.
+  let from = 0;
+  for (let tries = 0, candidate = balanced; candidate && tries < 50; tries += 1) {
+    const at = source.indexOf(candidate, from);
+    try {
+      if (fits(JSON.parse(candidate))) return candidate;
+      throw new Error("not the expected kind");
+    } catch {
+      from = at + 1;
+      candidate = extractFirstBalancedJson(source, from);
+    }
+  }
+  // The answer usually comes last: try the values that start nearest the end.
+  for (let tries = 0, pos = source.lastIndexOf("{"); pos >= 0 && tries < 50; tries += 1, pos = source.lastIndexOf("{", pos - 1)) {
+    const candidate = extractFirstBalancedJson(source, pos);
+    if (!candidate || pos + candidate.length !== source.lastIndexOf("}") + 1) continue;
+    try {
+      if (fits(JSON.parse(candidate))) return candidate;
+      throw new Error("not the expected kind");
+    } catch {}
+  }
   if (balanced) {
     return balanced;
   }
@@ -150,7 +177,7 @@ export function coerceAgentResultValue(taskDef: Record<string, unknown>, output:
   if (!agent?.outputSchema || typeof agent.outputSchema !== "object") {
     return output;
   }
-  const candidate = extractJsonObjectFromText(output);
+  const candidate = extractJsonObjectFromText(output, (agent.outputSchema as Record<string, unknown>).type === "object");
   if (!candidate) {
     throw new BabysitterRuntimeError(
       "AgentOutputSchemaMismatch",
@@ -159,7 +186,12 @@ export function coerceAgentResultValue(taskDef: Record<string, unknown>, output:
     );
   }
   try {
-    return JSON.parse(candidate) as unknown;
+    const value = JSON.parse(candidate) as unknown;
+    // An object schema never takes an array or a scalar: that is noise, not the answer.
+    if ((agent.outputSchema as Record<string, unknown>).type === "object" && (value === null || typeof value !== "object" || Array.isArray(value))) {
+      throw new Error("the output holds no JSON object");
+    }
+    return value;
   } catch (error: unknown) {
     throw new BabysitterRuntimeError(
       "AgentOutputSchemaMismatch",

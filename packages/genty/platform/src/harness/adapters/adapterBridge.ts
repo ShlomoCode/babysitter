@@ -111,26 +111,38 @@ export async function invokeViaAgentMux(
 ): Promise<AgentMuxBridgeResult> {
   const adapterName = mapHarnessToAmuxAdapter(harness);
   const startTime = Date.now();
-
-  const handle: AgentMuxRunHandle = client.run({
-    agent: adapterName,
-    prompt: options.prompt,
-    model: options.model,
-    thinkingEffort: options.thinkingEffort,
-    cwd: options.workspace,
-    timeout: options.timeout,
-    sessionId: options.sessionId,
-    approvalMode: options.nonInteractive ? "yolo" : "prompt",
-    stream: true,
-    nonInteractive: options.nonInteractive,
-    maxTurns: options.maxTurns,
-    env: {
-      ...(options.sessionId ? { AGENT_SESSION_ID: options.sessionId } : {}),
-      ...options.env,
-    },
-    hooks: options.hooks,
-    skills: options.skills,
+  const failedResumeStart = (error: unknown): AgentMuxBridgeResult => ({
+    success: false, output: String(error), exitCode: 1,
+    duration: Date.now() - startTime, harness,
+    sessionId: options.sessionId, resumeStartupFailed: true,
+    totalCost: 0, events: [], lastMessage: "",
   });
+
+  let handle: AgentMuxRunHandle;
+  try {
+    handle = client.run({
+      agent: adapterName,
+      prompt: options.prompt,
+      model: options.model,
+      thinkingEffort: options.thinkingEffort,
+      cwd: options.workspace,
+      timeout: options.timeout,
+      sessionId: options.sessionId,
+      approvalMode: options.nonInteractive ? "yolo" : "prompt",
+      stream: true,
+      nonInteractive: options.nonInteractive,
+      maxTurns: options.maxTurns,
+      env: {
+        ...(options.sessionId ? { AGENT_SESSION_ID: options.sessionId } : {}),
+        ...options.env,
+      },
+      hooks: options.hooks,
+      skills: options.skills,
+    });
+  } catch (error) {
+    if (options.sessionId) return failedResumeStart(error);
+    throw error;
+  }
 
   // Wire AbortSignal to adapters handle
   if (options.signal) {
@@ -149,45 +161,68 @@ export async function invokeViaAgentMux(
   let totalCost = 0;
   let hasError = false;
   const errorMessages: string[] = [];
+  let madeProgress = false;
+  let sessionId: string | undefined;
+  let sessionCaptureFailed = false;
 
   const eventSource: AsyncIterable<AdapterAgentEvent> =
     typeof handle.events === "function"
       ? handle.events()
       : handle.events ?? (handle as unknown as AsyncIterable<AdapterAgentEvent>);
-  for await (const rawEvent of eventSource) {
-    const mapped = mapAmuxEvent(rawEvent);
-    if (!mapped) continue;
+  try {
+    for await (const rawEvent of eventSource) {
+      if (rawEvent.type === "session_start" && typeof rawEvent.sessionId === "string" && rawEvent.sessionId) {
+        sessionId = rawEvent.sessionId;
+        try {
+          await options.onSessionStart?.(sessionId);
+        } catch (error) {
+          sessionCaptureFailed = true;
+          throw error;
+        }
+      }
+      if (rawEvent.type === "tool_call_start" || rawEvent.type === "tool_result" ||
+          ((rawEvent.type === "text_delta" || rawEvent.type === "thinking_delta") &&
+            Boolean(rawEvent.delta || rawEvent.text || rawEvent.accumulated))) {
+        madeProgress = true;
+      }
+      const mapped = mapAmuxEvent(rawEvent);
+      if (!mapped) continue;
 
-    collectedEvents.push(mapped);
+      collectedEvents.push(mapped);
 
-    // Accumulate text deltas
-    if (mapped.kind === "text_delta") {
-      // Adapters emit text_delta with `delta` (and `accumulated`), not `text`.
-      const text = mapped.data["text"] ?? mapped.data["delta"];
-      if (typeof text === "string") {
-        lastMessage += text;
+      // Accumulate text deltas
+      if (mapped.kind === "text_delta") {
+        // Adapters emit text_delta with `delta` (and `accumulated`), not `text`.
+        const text = mapped.data["text"] ?? mapped.data["delta"];
+        if (typeof text === "string") {
+          lastMessage += text;
+        }
+      }
+
+      // Accumulate cost
+      if (isCostEvent(mapped)) {
+        const eventCost = mapped.data["totalCost"];
+        if (typeof eventCost === "number") {
+          totalCost += eventCost;
+        }
+      }
+
+      // Track errors
+      if (isErrorEvent(mapped)) {
+        hasError = true;
+        const message = errorMessageOf(mapped.data);
+        if (message) errorMessages.push(message);
+      }
+
+      // Forward to caller's live callback
+      if (onEvent) {
+        await onEvent(mapped);
       }
     }
-
-    // Accumulate cost
-    if (isCostEvent(mapped)) {
-      const eventCost = mapped.data["totalCost"];
-      if (typeof eventCost === "number") {
-        totalCost += eventCost;
-      }
-    }
-
-    // Track errors
-    if (isErrorEvent(mapped)) {
-      hasError = true;
-      const message = errorMessageOf(mapped.data);
-      if (message) errorMessages.push(message);
-    }
-
-    // Forward to caller's live callback
-    if (onEvent) {
-      await onEvent(mapped);
-    }
+  } catch (error) {
+    handle.abort();
+    if (options.sessionId && !madeProgress && !sessionCaptureFailed) return failedResumeStart(error);
+    throw error;
   }
 
   const duration = Date.now() - startTime;
@@ -202,7 +237,8 @@ export async function invokeViaAgentMux(
     exitCode,
     duration,
     harness,
-    sessionId: handle.sessionId,
+    sessionId: sessionId ?? handle.sessionId,
+    resumeStartupFailed: Boolean(options.sessionId && !madeProgress && (exitCode !== 0 || hasError)),
     totalCost,
     events: collectedEvents,
     lastMessage: lastMessage.trim(),

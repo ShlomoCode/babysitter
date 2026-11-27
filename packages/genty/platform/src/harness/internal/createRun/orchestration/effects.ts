@@ -14,6 +14,7 @@ import {
 } from "./hookDecisionEffects";
 export { readProcessFileFingerprint } from "./effectsHelpers";
 import { enhanceWorkerSessionOptions } from "./workerSessionEnhancer";
+import { supportsTaskSessionResume } from "./agentTaskSession";
 import { resolveRunPolicyGates, applyPolicyGateSync } from "./policy-enforcement-wiring";
 import {
   evaluateApprovalChain,
@@ -802,6 +803,20 @@ async function resolveViaTasksMuxIfRoutable(
     return undefined;
   }
   const fallbackToInternal = shouldFallbackExternalAgentToInternal(action.taskDef);
+  const routedAdapter = decision.responder?.adapter ?? decision.responder?.id;
+  const routedHarness = routedAdapter === "claude" ? "claude-code" : routedAdapter;
+  if (routedHarness && supportsTaskSessionResume(routedHarness) &&
+      (options.runDir || (options.runsDir && options.runId))) {
+    try {
+      const result = await invokeAgentHarness(action, routedHarness,
+        buildAgentPrompt(action.taskDef as Record<string, unknown>),
+        { ...options, model: decision.responder?.model ?? options.model });
+      return result.status === "error" && fallbackToInternal ? undefined : result;
+    } catch (error) {
+      if (fallbackToInternal) return undefined;
+      return { status: "error", error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  }
   if (typeof adapter.AgentMuxResponderBackend !== "function") {
     if (fallbackToInternal) {
       return undefined;

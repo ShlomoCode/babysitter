@@ -1,9 +1,11 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveEffect } from "../effects";
 import { resolveAndPostEffect } from "../index";
+import { getAgentMuxClient } from "../../../../adapters/adapterClientFactory";
+import type { AgentMuxClient, AdapterAgentEvent } from "../../../../adapters/adapterTypes";
 
 const taskMuxMock = vi.hoisted(() => ({
   routeTask: vi.fn(),
@@ -20,6 +22,8 @@ vi.mock("@a5c-ai/tasks-adapter", () => ({
     submitBreakpoint = taskMuxMock.submitBreakpoint;
   },
 }));
+
+vi.mock("../../../../adapters/adapterClientFactory", () => ({ getAgentMuxClient: vi.fn() }));
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -48,6 +52,7 @@ describe("issue #606 tasks-adapter effect routing", () => {
     taskMuxMock.submitBreakpoint.mockReset();
     childProcessMock.execFileSync.mockReset();
     childProcessMock.execSync.mockReset();
+    vi.mocked(getAgentMuxClient).mockReset();
   });
 
   afterEach(() => {
@@ -99,6 +104,60 @@ describe("issue #606 tasks-adapter effect routing", () => {
       status: "ok",
       value: "mock response",
     });
+  });
+
+  it("routes a Claude adapter task with runDir through the session-aware harness", async () => {
+    taskMuxMock.routeTask.mockReturnValue({
+      responderType: "agent",
+      route: "adapters",
+      responder: { id: "claude", adapter: "claude", model: "selected-model" },
+    });
+    const runDir = await mkdtemp(path.join(tmpdir(), "task-mux-session-"));
+    const sessionId = "claude-task-session";
+    async function* events(): AsyncGenerator<AdapterAgentEvent> {
+      yield { type: "session_start", runId: "run-1", agent: "claude", timestamp: new Date().toISOString(), sessionId };
+      yield { type: "text_delta", runId: "run-1", agent: "claude", timestamp: new Date().toISOString(), text: '{"status":"complete"}' };
+    }
+    const client: AgentMuxClient = {
+      run: vi.fn(() => ({ events: events(), interactions: { respond: vi.fn() }, exitCode: 0, abort: vi.fn() })),
+    };
+    vi.mocked(getAgentMuxClient).mockResolvedValue(client);
+
+    try {
+      const result = await resolveEffect(
+        {
+          effectId: "effect-claude-session",
+          invocationKey: "invocation",
+          kind: "agent",
+          taskDef: {
+            kind: "agent",
+            title: "Routed Claude agent",
+            agent: {
+              responderType: "agent",
+              adapter: "claude",
+              prompt: { task: "Return status" },
+              outputSchema: { type: "object", required: ["status"], properties: { status: { type: "string" } } },
+            },
+          },
+        },
+        "pi",
+        { runDir, workspace: runDir, model: "run-model" },
+      );
+
+      expect(result).toMatchObject({ status: "ok", value: { status: "complete" } });
+      expect(taskMuxMock.submitBreakpoint).not.toHaveBeenCalled();
+      expect(getAgentMuxClient).toHaveBeenCalledOnce();
+      expect(client.run).toHaveBeenCalledWith(expect.objectContaining({
+        agent: "claude",
+        model: "selected-model",
+        cwd: runDir,
+        nonInteractive: true,
+      }));
+      expect(JSON.parse(await readFile(path.join(runDir, "tasks/effect-claude-session/session.json"), "utf8")))
+        .toMatchObject({ harness: "claude-code", sessionId });
+    } finally {
+      await rm(runDir, { recursive: true, force: true });
+    }
   });
 
   it("returns explicit tasks-adapter tracker unavailability instead of internal dispatch", async () => {

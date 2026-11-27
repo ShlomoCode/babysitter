@@ -1,0 +1,89 @@
+import { promises as fs } from "node:fs";
+import { homedir } from "node:os";
+import * as path from "node:path";
+import { invokeHarness } from "../../../invoker";
+import type { HarnessInvokeOptions, HarnessInvokeResult } from "../../../types";
+import { buildStructuredAgentOutputInstructions } from "../planProcess/agentOutput";
+
+type TaskSession = { harness: string; sessionId: string; startedAt: string };
+
+export function supportsTaskSessionResume(harness: string): boolean {
+  return harness === "claude-code" || harness === "codex";
+}
+
+async function hasTranscript(harness: string, sessionId: string): Promise<boolean> {
+  if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) return false;
+  const root = harness === "codex"
+    ? path.join(process.env.CODEX_HOME ?? path.join(homedir(), ".codex"), "sessions")
+    : path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), ".claude"), "projects");
+  async function search(dir: string): Promise<boolean> {
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isFile() && (entry.name === `${sessionId}.jsonl` ||
+          (harness === "codex" && entry.name.endsWith(`-${sessionId}.jsonl`)))) return true;
+      if (entry.isDirectory() && await search(path.join(dir, entry.name))) return true;
+    }
+    return false;
+  }
+  return search(root);
+}
+
+async function persistSession(file: string, session: TaskSession): Promise<void> {
+  const dir = path.dirname(file);
+  await fs.mkdir(dir, { recursive: true });
+  const temporary = `${file}.tmp`;
+  const handle = await fs.open(temporary, "w", 0o600);
+  try {
+    await handle.writeFile(JSON.stringify(session));
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await fs.rename(temporary, file);
+  const directory = await fs.open(dir, "r");
+  try {
+    await directory.sync();
+  } finally {
+    await directory.close();
+  }
+}
+
+/** Session metadata belongs to the effect, so journal replay finds the same worker. */
+export async function invokeAgentTaskSession(
+  harness: string,
+  options: HarnessInvokeOptions,
+  taskDef: Record<string, unknown>,
+  taskDir?: string,
+): Promise<HarnessInvokeResult> {
+  if (!taskDir || !supportsTaskSessionResume(harness)) return invokeHarness(harness, options);
+  const file = path.join(taskDir, "session.json");
+  let saved: TaskSession | undefined;
+  try {
+    const candidate = JSON.parse(await fs.readFile(file, "utf8")) as TaskSession;
+    if (candidate.harness === harness && typeof candidate.sessionId === "string" &&
+        typeof candidate.startedAt === "string" && await hasTranscript(harness, candidate.sessionId)) {
+      saved = candidate;
+    }
+  } catch {
+    // Missing/corrupt metadata or an unavailable local transcript starts a fresh task.
+  }
+  const onSessionStart = async (sessionId: string): Promise<void> => {
+    await persistSession(file, {
+      harness, sessionId,
+      startedAt: saved?.sessionId === sessionId ? saved.startedAt : new Date().toISOString(),
+    });
+    await options.onSessionStart?.(sessionId);
+  };
+  if (saved) {
+    const agent = taskDef.agent as Record<string, unknown> | undefined;
+    const outputFormat = (agent?.prompt as Record<string, unknown> | undefined)?.outputFormat;
+    const nudge = [
+      "You were interrupted (the machine running you was replaced). Continue the same task from where you stopped; your earlier work in the files is intact. Finish with the required output.",
+      ...buildStructuredAgentOutputInstructions(agent ?? {}),
+      ...(typeof outputFormat === "string" ? [`Output format: ${outputFormat}`] : []),
+    ].join("\n");
+    const resumed = await invokeHarness(harness, { ...options, prompt: nudge, sessionId: saved.sessionId, onSessionStart });
+    if (!resumed.resumeStartupFailed) return resumed;
+  }
+  return invokeHarness(harness, { ...options, onSessionStart });
+}

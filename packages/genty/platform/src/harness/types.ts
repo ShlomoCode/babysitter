@@ -102,6 +102,10 @@ export interface StreamingOutputOptions {
 
 /** Options for programmatically invoking a harness CLI. */
 export interface HarnessInvokeOptions {
+  /** Existing harness session to resume. */
+  sessionId?: string;
+  /** Called as soon as the harness reports its real session ID. */
+  onSessionStart?: (sessionId: string) => void | Promise<void>;
   /** The prompt to send to the harness. */
   prompt: string;
   /** Working directory for the invocation. */
@@ -128,6 +132,8 @@ export interface HarnessInvokeOptions {
 
 /** Result returned after a harness CLI invocation completes. */
 export interface HarnessInvokeResult {
+  /** A failed resume exited before producing text, reasoning, or tool activity. */
+  resumeStartupFailed?: boolean;
   /** Whether the invocation completed without error. */
   success: boolean;
   /** Combined stdout/stderr output from the CLI. */

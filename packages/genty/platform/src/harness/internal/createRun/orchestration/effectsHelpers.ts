@@ -4,6 +4,8 @@
  */
 
 import { statSync } from "node:fs";
+import * as path from "node:path";
+import { invokeAgentTaskSession } from "./agentTaskSession";
 import { invokeHarness } from "../../../invoker";
 import type { HarnessInvokeOptions, StreamingOutputOptions } from "../../../types";
 import {
@@ -139,12 +141,13 @@ function taskExecution(
 
 export async function invokeAgentHarness(
   action: EffectAction, taskHarness: string, prompt: string,
-  options: { workspace?: string; model?: string; streaming?: import("../../../types").StreamingOutputOptions },
+  options: { workspace?: string; model?: string; runDir?: string; runsDir?: string; runId?: string; streaming?: import("../../../types").StreamingOutputOptions },
 ): Promise<ResolveEffectResult> {
   // A delegated task is one-shot: nonInteractive closes the harness's stdin.
   // The task's own execution.model wins over the run-level model.
   const execution = taskExecution(action);
-  const result = await invokeHarness(taskHarness, {
+  const runDir = options.runDir ?? (options.runsDir && options.runId ? path.join(options.runsDir, options.runId) : undefined);
+  const result = await invokeAgentTaskSession(taskHarness, {
     prompt: compressInternalHarnessPrompt(prompt, null, "agent"),
     workspace: options.workspace,
     model: execution.model ?? options.model,
@@ -152,7 +155,7 @@ export async function invokeAgentHarness(
     thinkingEffort: execution.thinkingEffort,
     nonInteractive: true,
     streaming: options.streaming,
-  });
+  }, action.taskDef as Record<string, unknown>, runDir ? path.join(runDir, "tasks", action.effectId) : undefined);
   return {
     status: result.success ? "ok" : "error",
     value: result.success
