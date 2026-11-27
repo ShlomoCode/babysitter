@@ -35,6 +35,22 @@ import {
 import { readAuthConfigIdentity } from './auth-config.js';
 
 /**
+ * The folder for schema files. The answer Codex gives under the schema is taken as validated, so
+ * on a shared /tmp another user must not be able to plant the file: the folder is this user's
+ * alone, and one that is not (made by someone else first) gives way to a fresh private folder.
+ */
+function outputSchemaDir(): string {
+  const uid = process.getuid?.();
+  const dir = path.join(os.tmpdir(), `codex-output-schemas-${uid ?? 'user'}`);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Windows has no uid and its temporary folder is the user's own already.
+  if (uid === undefined) return dir;
+  const stat = fs.lstatSync(dir);
+  if (stat.isDirectory() && stat.uid === uid && (stat.mode & 0o077) === 0) return dir;
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'codex-output-schema-'));
+}
+
+/**
  * Codex reads the schema from a file. Naming it by content lets every run with the same schema
  * share one file, so nothing piles up and no cleanup hook is needed; the rename keeps a
  * concurrent run from reading a half-written file.
@@ -42,10 +58,10 @@ import { readAuthConfigIdentity } from './auth-config.js';
 function writeOutputSchemaFile(schema: Record<string, unknown>): string {
   const content = JSON.stringify(schema);
   const digest = createHash('sha256').update(content).digest('hex').slice(0, 16);
-  const file = path.join(os.tmpdir(), `codex-output-schema-${digest}.json`);
+  const file = path.join(outputSchemaDir(), `${digest}.json`);
   if (!fs.existsSync(file)) {
     const temporary = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(temporary, content);
+    fs.writeFileSync(temporary, content, { mode: 0o600 });
     fs.renameSync(temporary, file);
   }
   return file;

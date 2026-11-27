@@ -126,6 +126,8 @@ describe('CodexAdapter', () => {
       expect(result.args.slice(0, 2)).toEqual(['exec', 'resume']);
       const file = result.args[result.args.indexOf('--output-schema') + 1]!;
       expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual(schema);
+      // Another user on a shared /tmp must not be able to plant the file Codex reads.
+      if (process.platform !== 'win32') expect((await fs.stat(path.dirname(file))).mode & 0o077).toBe(0);
     });
 
     it('bypasses approvals for yolo mode', () => {
