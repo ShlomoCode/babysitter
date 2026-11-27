@@ -201,6 +201,45 @@ describe("delegated agent task sessions", () => {
     expect(runOptions(client)[0].sessionId).toBe(sessionId);
   });
 
+  it.each(["claude-code", "codex"])("continues the %s session a task names, with the task's own prompt", async (harness) => {
+    const root = await workspace();
+    await writeTranscript(root, harness, "author-session");
+    const client = clientWithRuns([{ events: events(event("session_start", { sessionId: "author-session" }), event("text_delta", { text: '{"status":"repaired"}' })), exitCode: 0 }]);
+    vi.mocked(getAgentMuxClient).mockResolvedValue(client);
+    const task = action();
+    (task.taskDef as { execution: Record<string, unknown> }).execution.resumeSessionId = "author-session";
+
+    const result = await invokeAgentHarness(task, harness, "repair prompt", { runDir: root });
+
+    expect(result).toMatchObject({ status: "ok", value: { status: "repaired" } });
+    expect(runOptions(client)).toMatchObject([{ sessionId: "author-session", prompt: "repair prompt" }]);
+    expect(JSON.parse(await fs.readFile(path.join(root, "tasks", "effect-1", "session.json"), "utf8"))).toMatchObject({ sessionId: "author-session" });
+  });
+
+  it("runs a fresh agent when the named session has no transcript or does not resume", async () => {
+    const root = await workspace();
+    await writeTranscript(root, "claude-code", "broken-session");
+    const client = clientWithRuns([
+      { events: events(event("text_delta", { text: '{"status":"fresh"}' })), exitCode: 0 },
+      { events: events(event("error", { message: "unknown session" })), exitCode: 1 },
+      { events: events(event("text_delta", { text: '{"status":"fresh"}' })), exitCode: 0 },
+    ]);
+    vi.mocked(getAgentMuxClient).mockResolvedValue(client);
+    const task = (sessionId: string) => {
+      const t = action();
+      (t.taskDef as { execution: Record<string, unknown> }).execution.resumeSessionId = sessionId;
+      return t;
+    };
+
+    expect(await invokeAgentHarness(task("gone-session"), "claude-code", "repair prompt", { runDir: path.join(root, "a") })).toMatchObject({ status: "ok", value: { status: "fresh" } });
+    expect(await invokeAgentHarness(task("broken-session"), "claude-code", "repair prompt", { runDir: path.join(root, "b") })).toMatchObject({ status: "ok", value: { status: "fresh" } });
+    expect(runOptions(client)).toMatchObject([
+      { prompt: "repair prompt", sessionId: undefined },
+      { prompt: "repair prompt", sessionId: "broken-session" },
+      { prompt: "repair prompt", sessionId: undefined },
+    ]);
+  });
+
   it("aborts the agent and rejects when session metadata cannot be persisted", async () => {
     const root = await workspace();
     const taskDir = path.join(root, "tasks", "effect-1");

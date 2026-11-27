@@ -85,5 +85,13 @@ export async function invokeAgentTaskSession(
     const resumed = await invokeHarness(harness, { ...options, prompt: nudge, sessionId: saved.sessionId, onSessionStart });
     if (!resumed.resumeStartupFailed) return resumed;
   }
+  // A task may continue another task's agent (execution.resumeSessionId), so the agent keeps what
+  // it learned there. It gets the task's whole prompt, so a fresh agent can do the same task
+  // when that session's transcript is gone or does not resume.
+  const named = (taskDef.execution as Record<string, unknown> | undefined)?.resumeSessionId;
+  if (typeof named === "string" && named !== saved?.sessionId && await hasTranscript(harness, named)) {
+    const resumed = await invokeHarness(harness, { ...options, sessionId: named, onSessionStart });
+    if (!resumed.resumeStartupFailed) return resumed;
+  }
   return invokeHarness(harness, { ...options, onSessionStart });
 }
