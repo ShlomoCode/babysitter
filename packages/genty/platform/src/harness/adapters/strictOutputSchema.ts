@@ -21,6 +21,8 @@ function isSchema(value: unknown): value is Schema {
 
 function nullable(schema: Schema): Schema {
   const type = schema.type;
+  // A null type beside a const would still have to equal the const.
+  if ("const" in schema) return { anyOf: [schema, { type: "null" }] };
   if (Array.isArray(schema.anyOf)) {
     return schema.anyOf.some((branch) => isSchema(branch) && branch.type === "null")
       ? schema
@@ -40,6 +42,10 @@ function strictify(schema: unknown): Schema {
   if (UNCONVERTIBLE.some((keyword) => keyword in schema)) throw new Unconvertible();
   const result: Schema = { ...schema };
   if (Array.isArray(schema.anyOf)) {
+    // dropIntroducedNulls cannot tell which of two object (or array) branches an answer took.
+    for (const kind of ["object", "array"] as const) {
+      if (schema.anyOf.filter((branch) => isSchema(branch) && isKind(branch, kind)).length > 1) throw new Unconvertible();
+    }
     result.anyOf = schema.anyOf.map(strictify);
   }
   const types = Array.isArray(schema.type) ? schema.type : [schema.type];
@@ -48,6 +54,8 @@ function strictify(schema: unknown): Schema {
     if (!isSchema(schema.properties) || Object.keys(schema.properties).length === 0) throw new Unconvertible();
     if (schema.additionalProperties !== undefined && schema.additionalProperties !== false) throw new Unconvertible();
     const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+    // The closed object would forbid a required key that only additional properties allowed.
+    if ([...required].some((key) => !(key in (schema.properties as Schema)))) throw new Unconvertible();
     result.properties = Object.fromEntries(Object.entries(schema.properties).map(([key, property]) => {
       const strict = strictify(property);
       return [key, required.has(key) ? strict : nullable(strict)];
@@ -77,7 +85,7 @@ export function toStrictOutputSchema(schema: Schema): Schema | undefined {
 
 /**
  * Removes the nulls the strict form put in place of optional fields the answer left out. A field
- * the original schema requires keeps its null.
+ * the original schema requires, or whose schema already took null, keeps its null.
  */
 export function dropIntroducedNulls(value: unknown, schema: unknown): unknown {
   if (!isSchema(schema)) return value;
@@ -91,13 +99,24 @@ export function dropIntroducedNulls(value: unknown, schema: unknown): unknown {
   const properties = objectSchema.properties;
   const required = new Set(Array.isArray(objectSchema.required) ? objectSchema.required : []);
   return Object.fromEntries(Object.entries(value)
-    .filter(([key, field]) => !(field === null && key in properties && !required.has(key)))
+    .filter(([key, field]) => !(field === null && key in properties && !required.has(key) && !admitsNull(properties[key])))
     .map(([key, field]) => [key, dropIntroducedNulls(field, properties[key])]));
+}
+
+function isKind(schema: Schema, kind: "object" | "array"): boolean {
+  return schema.type === kind || (Array.isArray(schema.type) && schema.type.includes(kind)) ||
+    (kind === "object" ? "properties" in schema : "items" in schema);
 }
 
 function branchFor(schema: Schema, kind: "object" | "array"): Schema | undefined {
   if (!Array.isArray(schema.anyOf)) return undefined;
-  return schema.anyOf.find((branch): branch is Schema => isSchema(branch) &&
-    (branch.type === kind || (Array.isArray(branch.type) && branch.type.includes(kind)) ||
-      (kind === "object" ? "properties" in branch : "items" in branch)));
+  return schema.anyOf.find((branch): branch is Schema => isSchema(branch) && isKind(branch, kind));
+}
+
+function admitsNull(schema: unknown): boolean {
+  if (!isSchema(schema)) return false;
+  if (schema.type === "null" || (Array.isArray(schema.type) && schema.type.includes("null"))) return true;
+  if ("const" in schema) return schema.const === null;
+  if (Array.isArray(schema.enum) && schema.enum.includes(null)) return true;
+  return Array.isArray(schema.anyOf) && schema.anyOf.some(admitsNull);
 }

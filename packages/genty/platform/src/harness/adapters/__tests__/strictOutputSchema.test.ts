@@ -67,6 +67,15 @@ describe("toStrictOutputSchema", () => {
     expect(toStrictOutputSchema({ type: "object" })).toBeUndefined();
     expect(toStrictOutputSchema(obj([], { meta: { type: "object", additionalProperties: true, properties: { a: str } } }))).toBeUndefined();
     expect(toStrictOutputSchema(obj([], { pick: { oneOf: [str, { type: "number" }] } }))).toBeUndefined();
+    // Closing the object would forbid a required key that has no property schema.
+    expect(toStrictOutputSchema(obj(["id", "status"], { status: str }))).toBeUndefined();
+    // Which object branch an answer took decides which of its nulls were put in.
+    expect(toStrictOutputSchema({ anyOf: [obj(["ok"], { ok: str }), obj(["error"], { error: str, detail: str })] })).toBeUndefined();
+  });
+
+  it("lets an optional const field be left out", () => {
+    const strict = toStrictOutputSchema(obj([], { done: { type: "boolean", const: true } }));
+    expect((strict?.properties as Record<string, unknown>).done).toEqual({ anyOf: [{ type: "boolean", const: true }, { type: "null" }] });
   });
 });
 
@@ -88,5 +97,10 @@ describe("dropIntroducedNulls", () => {
   it("keeps a null in a field the schema requires", () => {
     const schema = obj(["value"], { value: { type: ["string", "null"] } });
     expect(dropIntroducedNulls({ value: null }, schema)).toEqual({ value: null });
+  });
+
+  it("keeps a null in an optional field whose schema already took null", () => {
+    const schema = obj([], { clear: { type: ["string", "null"] }, note: str });
+    expect(dropIntroducedNulls({ clear: null, note: null }, schema)).toEqual({ clear: null });
   });
 });
