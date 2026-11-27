@@ -147,6 +147,8 @@ export async function invokeAgentHarness(
   // The task's own execution.model wins over the run-level model.
   const execution = taskExecution(action);
   const runDir = options.runDir ?? (options.runsDir && options.runId ? path.join(options.runsDir, options.runId) : undefined);
+  const taskDef = action.taskDef as unknown as Record<string, unknown>;
+  const outputSchema = (taskDef?.agent as Record<string, unknown> | undefined)?.outputSchema;
   const result = await invokeAgentTaskSession(taskHarness, {
     prompt: compressInternalHarnessPrompt(prompt, null, "agent"),
     workspace: options.workspace,
@@ -155,11 +157,14 @@ export async function invokeAgentHarness(
     thinkingEffort: execution.thinkingEffort,
     nonInteractive: true,
     streaming: options.streaming,
-  }, action.taskDef as Record<string, unknown>, runDir ? path.join(runDir, "tasks", action.effectId) : undefined);
+    ...(outputSchema && typeof outputSchema === "object"
+      ? { outputSchema: outputSchema as Record<string, unknown> }
+      : {}),
+  }, taskDef, runDir ? path.join(runDir, "tasks", action.effectId) : undefined);
   return {
     status: result.success ? "ok" : "error",
     value: result.success
-      ? coerceAgentResultValue(action.taskDef as unknown as Record<string, unknown>, result.output)
+      ? coerceAgentResultValue(taskDef, result.output, result.structuredOutput)
       : undefined,
     error: result.success ? undefined : new Error(result.output),
     stdout: result.output,

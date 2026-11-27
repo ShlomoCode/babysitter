@@ -679,6 +679,22 @@ describe('ClaudeAdapter', () => {
       expect(events[2]!.type).toBe('turn_end');
     });
 
+    it('carries the --json-schema result on a message_stop even after the streamed one', () => {
+      const ctx = makeContext({ adapterState: { __claudeMessageStopped: true } });
+      const result = adapter.parseEvent(
+        JSON.stringify({ type: 'result', result: '{"n":7}', structured_output: { n: 7 } }),
+        ctx,
+      ) as Array<{ type: string; structuredOutput?: unknown }>;
+      expect(result.find((e) => e.type === 'message_stop')?.structuredOutput).toEqual({ n: 7 });
+
+      // null means the model never satisfied the schema, so nothing validated is reported.
+      const gaveUp = adapter.parseEvent(
+        JSON.stringify({ type: 'result', result: 'prose', structured_output: null }),
+        makeContext(),
+      ) as Array<{ type: string; structuredOutput?: unknown }>;
+      expect(gaveUp.find((e) => e.type === 'message_stop')).not.toHaveProperty('structuredOutput');
+    });
+
     it('starts a turn on requesting status and deduplicates repeated init events for the same live session', () => {
       const ctx = makeContext({ sessionId: 'sess-1' });
       const firstInit = adapter.parseEvent(

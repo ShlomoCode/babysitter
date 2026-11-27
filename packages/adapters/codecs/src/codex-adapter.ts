@@ -2,6 +2,8 @@
  * CodexAdapter — OpenAI Codex CLI adapter.
  */
 
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -31,6 +33,23 @@ import {
   writeJsonFileAtomic,
 } from './session-fs.js';
 import { readAuthConfigIdentity } from './auth-config.js';
+
+/**
+ * Codex reads the schema from a file. Naming it by content lets every run with the same schema
+ * share one file, so nothing piles up and no cleanup hook is needed; the rename keeps a
+ * concurrent run from reading a half-written file.
+ */
+function writeOutputSchemaFile(schema: Record<string, unknown>): string {
+  const content = JSON.stringify(schema);
+  const digest = createHash('sha256').update(content).digest('hex').slice(0, 16);
+  const file = path.join(os.tmpdir(), `codex-output-schema-${digest}.json`);
+  if (!fs.existsSync(file)) {
+    const temporary = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, content);
+    fs.renameSync(temporary, file);
+  }
+  return file;
+}
 
 export class CodexAdapter extends BaseAgentAdapter {
   readonly agent: string = this.constructor.name.replace(/Adapter$/, "").toLowerCase();
@@ -150,6 +169,12 @@ export class CodexAdapter extends BaseAgentAdapter {
     if (options.approvalMode === 'yolo') {
       // Codex removed --full-auto; this is its non-interactive no-approval mode.
       args.push('--dangerously-bypass-approvals-and-sandbox');
+    }
+    // Codex sends the schema in OpenAI strict mode, so the API rejects one without
+    // additionalProperties:false and every property required (turn.failed, invalid_json_schema);
+    // the caller decides whether to retry without it. The final agent message is then the JSON.
+    if (options.outputSchema) {
+      args.push('--output-schema', writeOutputSchemaFile(options.outputSchema));
     }
 
     return {

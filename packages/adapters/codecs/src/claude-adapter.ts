@@ -161,6 +161,11 @@ export class ClaudeAdapter extends BaseAgentAdapter {
     if (options.thinkingEffort) {
       args.push('--effort', options.thinkingEffort);
     }
+    // Validated by the CLI, which retries the model until it complies, and reported as the
+    // result's `structured_output`. Works with --resume and with stream-json input.
+    if (options.outputSchema) {
+      args.push('--json-schema', JSON.stringify(options.outputSchema));
+    }
 
     // Session resume. `--resume` is the reconnect flag; `--session-id` is new-session.
     // Heuristic: forkSessionId indicates a fork → new session-id; sessionId without fork → resume.
@@ -417,7 +422,13 @@ export class ClaudeAdapter extends BaseAgentAdapter {
     if (type === 'result') {
       const events: AgentEvent[] = [];
       const text = (obj['result'] ?? obj['text'] ?? '') as string;
-      if (text && context.adapterState['__claudeMessageStopped'] !== true) {
+      // The CLI sets structured_output only once the object passed --json-schema; it is null when
+      // the model gave up, and then `result` is prose. The streamed message_stop came before the
+      // result, so the object needs a message_stop of its own.
+      const structuredOutput = obj['structured_output'];
+      if (structuredOutput !== undefined && structuredOutput !== null) {
+        events.push({ ...base, type: 'message_stop', text, structuredOutput } as AgentEvent);
+      } else if (text && context.adapterState['__claudeMessageStopped'] !== true) {
         events.push({ ...base, type: 'message_stop', text } as AgentEvent);
       }
       const cost = this.assembleCostRecord(obj['cost'] ?? obj['usage']);

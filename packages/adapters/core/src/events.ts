@@ -95,6 +95,8 @@ export interface TextDeltaEvent extends BaseEvent {
 export interface MessageStopEvent extends BaseEvent {
   type: 'message_stop';
   text: string;
+  /** The CLI-validated object, when the run was given RunOptions.outputSchema and the CLI reports one. */
+  structuredOutput?: unknown;
 }
 
 // ---------------------------------------------------------------------------

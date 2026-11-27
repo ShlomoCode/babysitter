@@ -103,6 +103,23 @@ function errorMessageOf(data: Record<string, unknown>): string | undefined {
   return typeof data["message"] === "string" ? data["message"] : undefined;
 }
 
+/**
+ * Adapters whose CLI enforces an output schema, and where the validated answer appears: claude
+ * reports it as the result's structured_output (carried on message_stop), while codex constrains
+ * its last agent message to the schema.
+ */
+const NATIVE_OUTPUT_SCHEMA: Readonly<Record<string, "structured-output" | "final-message">> = {
+  claude: "structured-output",
+  codex: "final-message",
+};
+
+/**
+ * A CLI that cannot take the schema fails before doing any work, with an error naming it: claude's
+ * own validation ("--json-schema is not a valid JSON Schema"), the Anthropic API ("input_schema"),
+ * OpenAI strict mode ("Invalid schema for response_format"), or an older CLI's unknown flag.
+ */
+const SCHEMA_REJECTION = /json[-_ ]?schema|output[-_ ]?schema|input_schema|response_format/i;
+
 export async function invokeViaAgentMux(
   client: AgentMuxClient,
   harness: string,
@@ -110,6 +127,7 @@ export async function invokeViaAgentMux(
   onEvent?: AdapterEventCallback,
 ): Promise<AgentMuxBridgeResult> {
   const adapterName = mapHarnessToAmuxAdapter(harness);
+  const nativeSchema = options.outputSchema ? NATIVE_OUTPUT_SCHEMA[adapterName] : undefined;
   const startTime = Date.now();
   const failedResumeStart = (error: unknown): AgentMuxBridgeResult => ({
     success: false, output: String(error), exitCode: 1,
@@ -125,6 +143,7 @@ export async function invokeViaAgentMux(
       prompt: options.prompt,
       model: options.model,
       thinkingEffort: options.thinkingEffort,
+      ...(nativeSchema ? { outputSchema: options.outputSchema } : {}),
       cwd: options.workspace,
       timeout: options.timeout,
       sessionId: options.sessionId,
@@ -164,6 +183,10 @@ export async function invokeViaAgentMux(
   let madeProgress = false;
   let sessionId: string | undefined;
   let sessionCaptureFailed = false;
+  let reportedStructuredOutput: unknown;
+  let finalMessage = "";
+  let crashOutput = "";
+  let usedTools = false;
 
   const eventSource: AsyncIterable<AdapterAgentEvent> =
     typeof handle.events === "function"
@@ -184,6 +207,17 @@ export async function invokeViaAgentMux(
           ((rawEvent.type === "text_delta" || rawEvent.type === "thinking_delta") &&
             Boolean(rawEvent.delta || rawEvent.text || rawEvent.accumulated))) {
         madeProgress = true;
+      }
+      if (rawEvent.type === "tool_call_start" || rawEvent.type === "tool_result") usedTools = true;
+      if (rawEvent.type === "message_stop" && rawEvent.structuredOutput !== undefined) {
+        reportedStructuredOutput = rawEvent.structuredOutput;
+      }
+      if (rawEvent.type === "text_delta") {
+        const text = rawEvent.accumulated ?? rawEvent.delta;
+        if (typeof text === "string") finalMessage = text;
+      }
+      if (rawEvent.type === "crash" && typeof rawEvent.stderr === "string") {
+        crashOutput += rawEvent.stderr;
       }
       const mapped = mapAmuxEvent(rawEvent);
       if (!mapped) continue;
@@ -230,9 +264,37 @@ export async function invokeViaAgentMux(
   // and let retry policies see transient errors such as "429 Too Many Requests".
   const failureText = hasError ? errorMessages.join("\n") : "";
   const exitCode = handle.exitCode ?? (hasError ? 1 : 0);
+  const success = exitCode === 0 && !hasError;
+
+  // The prompt still asks for the JSON, so the task can go on without the native schema. The
+  // retry keeps options.sessionId, so a rejected resume continues the same session. A rejection
+  // comes before any tool runs, but not before text: codex's stderr notice "Reading additional
+  // input from stdin..." arrives as a text delta, so madeProgress cannot tell.
+  const rejection = [...errorMessages, crashOutput].join("\n");
+  if (nativeSchema && !success && !usedTools && SCHEMA_REJECTION.test(rejection)) {
+    process.stderr.write(
+      `[genty] ${harness} rejected the output schema; retrying with the schema in the prompt only: ${rejection.trim().split("\n")[0]}\n`,
+    );
+    return invokeViaAgentMux(client, harness, { ...options, outputSchema: undefined }, onEvent);
+  }
+
+  let structuredOutput: unknown;
+  if (success && nativeSchema === "structured-output") {
+    structuredOutput = reportedStructuredOutput;
+  } else if (success && nativeSchema === "final-message") {
+    try {
+      structuredOutput = JSON.parse(finalMessage);
+    } catch {
+      // Left undefined: the caller reads the JSON from the text instead.
+    }
+  }
+  if (nativeSchema && success && structuredOutput === undefined) {
+    process.stderr.write(`[genty] ${harness} returned no schema-validated answer; reading the JSON from its text\n`);
+  }
 
   return {
-    success: exitCode === 0 && !hasError,
+    structuredOutput,
+    success,
     output: [lastMessage.trim(), failureText].filter(Boolean).join("\n"),
     exitCode,
     duration,

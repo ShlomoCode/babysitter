@@ -152,6 +152,7 @@ export const TextDeltaEventSchema = eventSchema('text_delta', {
 
 export const MessageStopEventSchema = eventSchema('message_stop', {
   text: Type.String(),
+  structuredOutput: Type.Optional(Type.Unknown()),
 });
 
 // ===========================================================================

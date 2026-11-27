@@ -128,6 +128,12 @@ export interface HarnessInvokeOptions {
   isolated?: boolean;
   /** One-shot run: no interactive session, stdin closed after the prompt, no approval prompts. */
   nonInteractive?: boolean;
+  /**
+   * JSON Schema for the final answer, handed to harnesses whose CLI enforces one (claude-code,
+   * codex). The prompt should still ask for the JSON: harnesses without native support, and
+   * runs where the CLI rejects the schema, rely on it.
+   */
+  outputSchema?: Record<string, unknown>;
 }
 
 /** Result returned after a harness CLI invocation completes. */
@@ -148,6 +154,8 @@ export interface HarnessInvokeResult {
   streamed?: boolean;
   /** GAP-PERF-004: Number of streaming chunks emitted. */
   streamChunkCount?: number;
+  /** The answer the harness validated against {@link HarnessInvokeOptions.outputSchema}, when it did. */
+  structuredOutput?: unknown;
 }
 
 // ---------------------------------------------------------------------------

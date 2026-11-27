@@ -114,6 +114,20 @@ describe('CodexAdapter', () => {
       expect(result.args).toContain('model_reasoning_effort="xhigh"');
     });
 
+    it('hands the output schema to exec resume as a file holding it', async () => {
+      const schema = { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'], additionalProperties: false };
+      const result = adapter.buildSpawnArgs({
+        agent: 'codex',
+        prompt: 'Test', nonInteractive: true,
+        sessionId: 'thread-1',
+        outputSchema: schema,
+      });
+
+      expect(result.args.slice(0, 2)).toEqual(['exec', 'resume']);
+      const file = result.args[result.args.indexOf('--output-schema') + 1]!;
+      expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual(schema);
+    });
+
     it('bypasses approvals for yolo mode', () => {
       const result = adapter.buildSpawnArgs({
         agent: 'codex',

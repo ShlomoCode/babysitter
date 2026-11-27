@@ -1,9 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { isRetryableEffectError, isUsageLimitError, usageLimitResetAt } from "./effectsHelpers";
+import { describe, expect, it, vi } from "vitest";
+import { invokeAgentHarness, isRetryableEffectError, isUsageLimitError, usageLimitResetAt } from "./effectsHelpers";
+import { invokeAgentTaskSession } from "./agentTaskSession";
 import {
   getHookDecisionResult,
   resolveHookDecisionResult,
 } from "./hookDecisionEffects";
+
+vi.mock("./agentTaskSession", () => ({ invokeAgentTaskSession: vi.fn() }));
 
 function action(overrides: Record<string, unknown> = {}) {
   return {
@@ -141,5 +144,30 @@ describe("usageLimitResetAt", () => {
 
   it("returns null when the message names no time", () => {
     expect(usageLimitResetAt("Usage limit reached", now)).toBeNull();
+  });
+});
+
+describe("invokeAgentHarness with an output schema", () => {
+  const outputSchema = { type: "object", properties: { n: { type: "integer" } }, required: ["n"] };
+  const agentAction = action({ kind: "agent", taskDef: { agent: { name: "worker", prompt: "count", outputSchema } } });
+
+  it("passes the schema to the harness and uses the object it validated", async () => {
+    vi.mocked(invokeAgentTaskSession).mockResolvedValueOnce({
+      success: true, output: "Done. The count is seven.", exitCode: 0, duration: 1, harness: "claude-code",
+      structuredOutput: { n: 7 },
+    });
+    const result = await invokeAgentHarness(agentAction, "claude-code", "count", {});
+
+    expect(vi.mocked(invokeAgentTaskSession).mock.calls.at(-1)?.[1].outputSchema).toEqual(outputSchema);
+    expect(result).toMatchObject({ status: "ok", value: { n: 7 } });
+  });
+
+  it("falls back to the JSON in the text when the harness validated nothing", async () => {
+    vi.mocked(invokeAgentTaskSession).mockResolvedValueOnce({
+      success: true, output: 'Result:\n{"n":3}', exitCode: 0, duration: 1, harness: "codex",
+    });
+    const result = await invokeAgentHarness(agentAction, "codex", "count", {});
+
+    expect(result).toMatchObject({ status: "ok", value: { n: 3 } });
   });
 });

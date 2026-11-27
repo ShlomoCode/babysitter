@@ -20,6 +20,7 @@ export interface AgentMuxRunOptions {
   prompt: string;
   model?: string;
   thinkingEffort?: "low" | "medium" | "high" | "max";
+  outputSchema?: Record<string, unknown>;
   cwd?: string;
   sessionId?: string;
   timeout?: number;

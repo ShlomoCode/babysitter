@@ -269,3 +269,88 @@ describe("invokeViaAgentMux", () => {
     expect(result.events).toHaveLength(0);
   });
 });
+
+describe("invokeViaAgentMux with an output schema", () => {
+  const outputSchema = { type: "object", properties: { n: { type: "integer" } }, required: ["n"] };
+
+  function handleFor(events: AdapterAgentEvent[], exitCode = 0) {
+    return {
+      events: asyncIterableFrom(events),
+      interactions: createMockInteractions(),
+      exitCode,
+      abort: vi.fn(),
+    };
+  }
+
+  it("returns the object claude validated, not the streamed prose", async () => {
+    const client = createMockClient([
+      makeEvent({ type: "text_delta", delta: "Sure, here it is.", accumulated: "Sure, here it is." }),
+      makeEvent({ type: "message_stop", text: '{"n":7}', structuredOutput: { n: 7 } }),
+    ]);
+    const result = await invokeViaAgentMux(client, "claude-code", { prompt: "go", outputSchema });
+
+    expect((client.run as ReturnType<typeof vi.fn>).mock.calls[0][0].outputSchema).toEqual(outputSchema);
+    expect(result.structuredOutput).toEqual({ n: 7 });
+  });
+
+  it("takes codex's last agent message as the validated object", async () => {
+    const client = createMockClient([
+      makeEvent({ type: "text_delta", delta: "Working on it", accumulated: "Working on it" }),
+      makeEvent({ type: "text_delta", delta: '{"n":7}', accumulated: '{"n":7}' }),
+    ]);
+    const result = await invokeViaAgentMux(client, "codex", { prompt: "go", outputSchema });
+
+    expect(result.structuredOutput).toEqual({ n: 7 });
+  });
+
+  it("leaves structuredOutput unset when claude reports no validated object", async () => {
+    const client = createMockClient([
+      makeEvent({ type: "text_delta", delta: "I could not comply.", accumulated: "I could not comply." }),
+    ]);
+    const result = await invokeViaAgentMux(client, "claude-code", { prompt: "go", outputSchema });
+
+    expect(result.success).toBe(true);
+    expect(result.structuredOutput).toBeUndefined();
+  });
+
+  it("retries the same session without the native schema when the CLI rejects it", async () => {
+    const run = vi.fn()
+      .mockReturnValueOnce(handleFor([
+        makeEvent({ type: "session_start", sessionId: "thread-1" }),
+        // Codex's stderr notice, parsed as text before the API rejects the schema.
+        makeEvent({ type: "text_delta", delta: "Reading additional input from stdin...", accumulated: "Reading additional input from stdin..." }),
+        makeEvent({
+          type: "error",
+          message: "Invalid schema for response_format 'codex_output_schema': 'schema.additionalProperties' is required",
+        }),
+      ], 1))
+      .mockReturnValueOnce(handleFor([
+        makeEvent({ type: "text_delta", delta: '{"n":7}', accumulated: '{"n":7}' }),
+      ]));
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      const result = await invokeViaAgentMux({ run }, "codex", { prompt: "go", outputSchema, sessionId: "thread-1" });
+
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(run.mock.calls[0][0].outputSchema).toEqual(outputSchema);
+      expect(run.mock.calls[1][0].outputSchema).toBeUndefined();
+      expect(run.mock.calls[1][0].sessionId).toBe("thread-1");
+      expect(result.success).toBe(true);
+      expect(result.structuredOutput).toBeUndefined();
+      expect(result.output).toBe('{"n":7}');
+      expect(stderr.mock.calls.map(([line]) => String(line)).join("")).toContain("rejected the output schema");
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+
+  it("does not retry a failure that has nothing to do with the schema", async () => {
+    const run = vi.fn().mockReturnValueOnce(handleFor([
+      makeEvent({ type: "error", message: "429 Too Many Requests" }),
+    ], 1));
+    const result = await invokeViaAgentMux({ run }, "codex", { prompt: "go", outputSchema });
+
+    expect(run).toHaveBeenCalledOnce();
+    expect(result.success).toBe(false);
+  });
+});

@@ -117,6 +117,12 @@ export interface RunOptions {
   /** Output format. */
   outputFormat?: 'text' | 'json' | 'jsonl';
 
+  /**
+   * JSON Schema the agent's final answer must match. Adapters whose CLI enforces a schema
+   * natively pass it on; the others ignore it.
+   */
+  outputSchema?: Record<string, unknown>;
+
   /** Force headless one-shot prompt delivery instead of stdin-driven interactive transport. */
   nonInteractive?: boolean;
 

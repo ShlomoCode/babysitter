@@ -172,10 +172,21 @@ export function extractJsonObjectFromText(text: string, wantObject = false): str
   return null;
 }
 
-export function coerceAgentResultValue(taskDef: Record<string, unknown>, output: string): unknown {
+/**
+ * @param structuredOutput - the answer the harness CLI already validated against the schema;
+ *   when absent, the JSON is read from `output`.
+ */
+export function coerceAgentResultValue(
+  taskDef: Record<string, unknown>,
+  output: string,
+  structuredOutput?: unknown,
+): unknown {
   const agent = taskDef.agent as Record<string, unknown> | undefined;
   if (!agent?.outputSchema || typeof agent.outputSchema !== "object") {
     return output;
+  }
+  if (structuredOutput !== undefined) {
+    return structuredOutput;
   }
   const candidate = extractJsonObjectFromText(output, (agent.outputSchema as Record<string, unknown>).type === "object");
   if (!candidate) {
