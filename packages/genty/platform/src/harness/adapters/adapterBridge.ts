@@ -16,6 +16,7 @@ import type {
   AgentMuxRunHandle,
 } from "./adapterTypes";
 import { mapHarnessToAmuxAdapter } from "./adapterHarnessMap";
+import { dropIntroducedNulls, toStrictOutputSchema } from "./strictOutputSchema";
 import {
   mapAmuxEvent,
   isCostEvent,
@@ -128,6 +129,12 @@ export async function invokeViaAgentMux(
 ): Promise<AgentMuxBridgeResult> {
   const adapterName = mapHarnessToAmuxAdapter(harness);
   const nativeSchema = options.outputSchema ? NATIVE_OUTPUT_SCHEMA[adapterName] : undefined;
+  // Codex accepts only OpenAI's strict form. A schema with no strict form goes as written, and a
+  // rejection takes the fallback below.
+  const strictSchema = nativeSchema && adapterName === "codex" && options.outputSchema
+    ? toStrictOutputSchema(options.outputSchema)
+    : undefined;
+  const sentSchema = strictSchema ?? options.outputSchema;
   const startTime = Date.now();
   const failedResumeStart = (error: unknown): AgentMuxBridgeResult => ({
     success: false, output: String(error), exitCode: 1,
@@ -143,7 +150,7 @@ export async function invokeViaAgentMux(
       prompt: options.prompt,
       model: options.model,
       thinkingEffort: options.thinkingEffort,
-      ...(nativeSchema ? { outputSchema: options.outputSchema } : {}),
+      ...(nativeSchema ? { outputSchema: sentSchema } : {}),
       cwd: options.workspace,
       timeout: options.timeout,
       sessionId: options.sessionId,
@@ -283,7 +290,8 @@ export async function invokeViaAgentMux(
     structuredOutput = reportedStructuredOutput;
   } else if (success && nativeSchema === "final-message") {
     try {
-      structuredOutput = JSON.parse(finalMessage);
+      const answer: unknown = JSON.parse(finalMessage);
+      structuredOutput = strictSchema ? dropIntroducedNulls(answer, options.outputSchema) : answer;
     } catch {
       // Left undefined: the caller reads the JSON from the text instead.
     }

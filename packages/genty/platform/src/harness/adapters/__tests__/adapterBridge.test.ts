@@ -293,13 +293,16 @@ describe("invokeViaAgentMux with an output schema", () => {
     expect(result.structuredOutput).toEqual({ n: 7 });
   });
 
-  it("takes codex's last agent message as the validated object", async () => {
+  it("sends codex the strict form and returns its last message without the stand-in nulls", async () => {
+    const withOptional = { type: "object", required: ["n"], properties: { n: { type: "integer" }, note: { type: "string" } } };
     const client = createMockClient([
       makeEvent({ type: "text_delta", delta: "Working on it", accumulated: "Working on it" }),
-      makeEvent({ type: "text_delta", delta: '{"n":7}', accumulated: '{"n":7}' }),
+      makeEvent({ type: "text_delta", delta: '{"n":7,"note":null}', accumulated: '{"n":7,"note":null}' }),
     ]);
-    const result = await invokeViaAgentMux(client, "codex", { prompt: "go", outputSchema });
+    const result = await invokeViaAgentMux(client, "codex", { prompt: "go", outputSchema: withOptional });
 
+    const sent = (client.run as ReturnType<typeof vi.fn>).mock.calls[0][0].outputSchema;
+    expect(sent).toMatchObject({ required: ["n", "note"], additionalProperties: false });
     expect(result.structuredOutput).toEqual({ n: 7 });
   });
 
@@ -332,7 +335,7 @@ describe("invokeViaAgentMux with an output schema", () => {
       const result = await invokeViaAgentMux({ run }, "codex", { prompt: "go", outputSchema, sessionId: "thread-1" });
 
       expect(run).toHaveBeenCalledTimes(2);
-      expect(run.mock.calls[0][0].outputSchema).toEqual(outputSchema);
+      expect(run.mock.calls[0][0].outputSchema).toBeDefined();
       expect(run.mock.calls[1][0].outputSchema).toBeUndefined();
       expect(run.mock.calls[1][0].sessionId).toBe("thread-1");
       expect(result.success).toBe(true);
