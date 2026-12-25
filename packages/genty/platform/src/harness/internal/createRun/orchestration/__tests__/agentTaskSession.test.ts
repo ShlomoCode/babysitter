@@ -117,12 +117,11 @@ describe("delegated agent task sessions", () => {
     const [initialOptions, replayOptions] = runOptions(client);
     expect(initialOptions).toMatchObject({ prompt: "original task prompt", model: "selected-model", thinkingEffort: "high", timeout: 30_000, nonInteractive: true });
     expect(replayOptions).toMatchObject({ agent: harness === "codex" ? "codex" : "claude", sessionId, model: "selected-model", thinkingEffort: "high", timeout: 30_000, nonInteractive: true });
-    expect(replayOptions.prompt).toContain("this conversation continues on another machine");
+    expect(replayOptions.prompt).toContain("this conversation continues, possibly on another machine");
     expect(replayOptions.prompt).toContain("your last few minutes of edits can be missing");
     expect(replayOptions.prompt).toContain("run `git status` and `git diff` in each repository you were changing");
-    expect(replayOptions.prompt).toContain("continue the same task from what you find");
-    expect(replayOptions.prompt).toContain("Output schema:");
-    expect(replayOptions.prompt).toContain("Output format: JSON");
+    expect(replayOptions.prompt).toContain("continue the task from what you find");
+    expect(replayOptions.prompt).toContain("original task prompt");
     expect(JSON.parse(await fs.readFile(sessionFile, "utf8"))).toEqual(saved);
   });
 

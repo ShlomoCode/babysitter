@@ -3,7 +3,6 @@ import { homedir } from "node:os";
 import * as path from "node:path";
 import { invokeHarness } from "../../../invoker";
 import type { HarnessInvokeOptions, HarnessInvokeResult } from "../../../types";
-import { buildStructuredAgentOutputInstructions } from "../planProcess/agentOutput";
 
 type TaskSession = { harness: string; sessionId: string; startedAt: string; runId?: string; effectId?: string };
 
@@ -120,15 +119,14 @@ async function runAgentTaskSession(
     await options.onSessionStart?.(sessionId);
   };
   if (saved) {
-    const agent = taskDef.agent as Record<string, unknown> | undefined;
-    const outputFormat = (agent?.prompt as Record<string, unknown> | undefined)?.outputFormat;
     const nudge = [
-      "You were interrupted (the machine running you was replaced) and this conversation continues on another machine.",
+      "You were interrupted, and this conversation continues, possibly on another machine.",
       "The files may differ slightly from where you stopped: your last few minutes of edits can be missing, and a file you were writing can be partly written.",
       "Before you continue, check the actual state: run `git status` and `git diff` in each repository you were changing, and read again any file you were in the middle of editing.",
-      "Then continue the same task from what you find. Finish with the required output.",
-      ...buildStructuredAgentOutputInstructions(agent ?? {}),
-      ...(typeof outputFormat === "string" ? [`Output format: ${outputFormat}`] : []),
+      "Then continue the task from what you find instead of starting it over, and finish with the output it asks for.",
+      "The task, as first given:",
+      "",
+      options.prompt,
     ].join("\n");
     const resumed = await invokeHarness(harness, { ...options, prompt: nudge, sessionId: saved.sessionId, onSessionStart });
     if (!resumed.resumeStartupFailed) return resumed;
