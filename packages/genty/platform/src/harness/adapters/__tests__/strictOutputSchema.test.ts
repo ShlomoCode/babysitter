@@ -71,6 +71,7 @@ describe("toStrictOutputSchema", () => {
     expect(toStrictOutputSchema(obj(["id", "status"], { status: str }))).toBeUndefined();
     // Which object branch an answer took decides which of its nulls were put in.
     expect(toStrictOutputSchema({ anyOf: [obj(["ok"], { ok: str }), obj(["error"], { error: str, detail: str })] })).toBeUndefined();
+    expect(toStrictOutputSchema({ anyOf: [{ anyOf: [obj(["ok"], { ok: str }), str] }, obj(["error"], { error: str, detail: str })] })).toBeUndefined();
   });
 
   it("lets an optional const field be left out", () => {
@@ -92,6 +93,11 @@ describe("dropIntroducedNulls", () => {
       fixed: [{ kind: "missing", detail: "d", ref: "a.frm:1" }],
       counts: { decisions: 3 },
     });
+  });
+
+  it("finds the object branch inside a nested anyOf", () => {
+    const schema = { anyOf: [{ anyOf: [obj(["n"], { n: { type: "number" }, note: str }), str] }, { type: "null" }] };
+    expect(dropIntroducedNulls({ n: 1, note: null }, schema)).toEqual({ n: 1 });
   });
 
   it("keeps a null in a field the schema requires", () => {

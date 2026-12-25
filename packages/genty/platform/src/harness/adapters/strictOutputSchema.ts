@@ -44,7 +44,7 @@ function strictify(schema: unknown): Schema {
   if (Array.isArray(schema.anyOf)) {
     // dropIntroducedNulls cannot tell which of two object (or array) branches an answer took.
     for (const kind of ["object", "array"] as const) {
-      if (schema.anyOf.filter((branch) => isSchema(branch) && isKind(branch, kind)).length > 1) throw new Unconvertible();
+      if (alternatives(schema).filter((branch) => isKind(branch, kind)).length > 1) throw new Unconvertible();
     }
     result.anyOf = schema.anyOf.map(strictify);
   }
@@ -108,9 +108,14 @@ function isKind(schema: Schema, kind: "object" | "array"): boolean {
     (kind === "object" ? "properties" in schema : "items" in schema);
 }
 
+/** Every schema an anyOf offers, the branches of nested anyOf lists included. */
+function alternatives(schema: Schema): Schema[] {
+  if (!Array.isArray(schema.anyOf)) return [];
+  return schema.anyOf.filter(isSchema).flatMap((branch) => [branch, ...alternatives(branch)]);
+}
+
 function branchFor(schema: Schema, kind: "object" | "array"): Schema | undefined {
-  if (!Array.isArray(schema.anyOf)) return undefined;
-  return schema.anyOf.find((branch): branch is Schema => isSchema(branch) && isKind(branch, kind));
+  return alternatives(schema).find((branch) => isKind(branch, kind));
 }
 
 function admitsNull(schema: unknown): boolean {
