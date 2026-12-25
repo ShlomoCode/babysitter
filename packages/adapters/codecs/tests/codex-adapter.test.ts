@@ -203,6 +203,15 @@ describe('CodexAdapter', () => {
       expect(event.delta).toBe('Response text');
     });
 
+    it('reports the message of a failed turn, which codex nests in an error object', () => {
+      const message = "Invalid schema for response_format 'codex_output_schema': 'additionalProperties' is required";
+      const result = adapter.parseEvent(
+        JSON.stringify({ type: 'turn.failed', error: { message } }),
+        makeContext(),
+      );
+      expect(result).toMatchObject({ type: 'error', message });
+    });
+
     it('parses thread.started into session_start using thread_id', () => {
       const result = adapter.parseEvent(
         JSON.stringify({ type: 'thread.started', thread_id: 'thread-123' }),

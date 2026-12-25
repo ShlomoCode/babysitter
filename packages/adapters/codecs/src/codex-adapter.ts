@@ -285,7 +285,12 @@ export class CodexAdapter extends BaseAgentAdapter {
     }
 
     if (type === 'turn.failed') {
-      const message = (obj['message'] ?? obj['error'] ?? 'Turn failed') as string;
+      const error = obj['error'];
+      const message = typeof obj['message'] === 'string' ? obj['message']
+        : typeof error === 'string' ? error
+        : error && typeof error === 'object' && typeof (error as Record<string, unknown>)['message'] === 'string'
+          ? (error as Record<string, unknown>)['message'] as string
+          : 'Turn failed';
       return {
         ...base,
         type: 'error',
