@@ -266,4 +266,25 @@ describe("dispatchIterationEffects", () => {
     expect(starts).toEqual(["agent", "other", "shell"]);
     expect(committed).toEqual(["other", "shell", "agent"]);
   });
+
+  test("an inline iteration records a streamed effect that finished while it ran", async () => {
+    const agent = deferred<{ status: "ok" }>();
+    const resolveAction = (action: EffectAction) => {
+      if (action.effectId === "agent") return agent.promise;
+      agent.resolve({ status: "ok" });
+      return new Promise<{ status: "ok" }>((resolve) => setImmediate(() => resolve({ status: "ok" })));
+    };
+    const dispatcher = createStreamingDispatcher(resolveAction);
+    const committed: string[] = [];
+    const iterate = (actions: EffectAction[], concurrent: boolean) => dispatchIterationEffects({
+      dispatcher, actions, concurrent, resolveAction,
+      commitAction: async (commit) => { committed.push(commit.action.effectId); },
+    });
+
+    dispatcher.start([makeAction("agent")]);
+    await iterate([makeAction("agent"), { ...makeAction("shell"), kind: "shell" }], false);
+
+    expect(committed).toEqual(["shell", "agent"]);
+    expect(dispatcher.has("agent")).toBe(false);
+  });
 });

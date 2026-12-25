@@ -210,6 +210,8 @@ export type StreamingDispatcher = {
    * effect that has finished by then. Returns at once when nothing runs.
    */
   next(): Promise<EffectDispatchCommit[]>;
+  /** Returns the effects that have finished, without waiting. */
+  settled(): EffectDispatchCommit[];
   /** Waits for every running effect, discarding the results. */
   drain(): Promise<void>;
 };
@@ -224,6 +226,12 @@ export function createStreamingDispatcher(
 ): StreamingDispatcher {
   const running = new Map<string, Promise<EffectDispatchCommit>>();
   const finished: EffectDispatchCommit[] = [];
+
+  function settled(): EffectDispatchCommit[] {
+    const done = finished.splice(0);
+    for (const commit of done) running.delete(commit.action.effectId);
+    return done;
+  }
 
   function launch(action: EffectAction): void {
     const startedAt = new Date().toISOString();
@@ -257,10 +265,9 @@ export function createStreamingDispatcher(
         // Effects that finish in the same tick are recorded together, saving a replay.
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
-      const done = finished.splice(0);
-      for (const commit of done) running.delete(commit.action.effectId);
-      return done;
+      return settled();
     },
+    settled,
     async drain() {
       await Promise.allSettled(running.values());
       running.clear();
@@ -291,17 +298,20 @@ export async function dispatchIterationEffects(
 ): Promise<EffectDispatchCommit[]> {
   const { dispatcher } = options;
   const finished: EffectDispatchCommit[] = [];
-  const idle = options.actions.filter((action) => !dispatcher.has(action.effectId));
-  if (options.concurrent || idle.length === 0) {
-    // Start what is not running yet, then record the first effects to finish and replay the
-    // process, so a slow effect never holds back the next step of another branch.
-    dispatcher.start(idle);
-    for (const commit of await dispatcher.next()) {
+  const record = async (commits: EffectDispatchCommit[]): Promise<void> => {
+    for (const commit of commits) {
       // A "pending" result means the effect was emitted for the host, not run.
       if (commit.result.status === "pending") continue;
       finished.push(commit);
       await options.commitAction(commit);
     }
+  };
+  const idle = options.actions.filter((action) => !dispatcher.has(action.effectId));
+  if (options.concurrent || idle.length === 0) {
+    // Start what is not running yet, then record the first effects to finish and replay the
+    // process, so a slow effect never holds back the next step of another branch.
+    dispatcher.start(idle);
+    await record(await dispatcher.next());
     return finished;
   }
   await dispatchEffectActions({
@@ -313,5 +323,6 @@ export async function dispatchIterationEffects(
       await options.commitAction(commit);
     },
   });
+  await record(dispatcher.settled());
   return finished;
 }
