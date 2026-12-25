@@ -183,6 +183,16 @@ describe('CodexAdapter', () => {
       expect(adapter.parseEvent('plain text', makeContext())).toBeNull();
     });
 
+    it('reads only errors from stderr, never the agent text', () => {
+      const stderr = makeContext({ source: 'stderr', outputFormat: 'text' });
+      expect(adapter.parseEvent('Reading additional input from stdin...', stderr)).toBeNull();
+      expect(adapter.parseEvent('WARN codex_core::mcp: server exited', stderr)).toBeNull();
+      expect(adapter.parseEvent('running shutdown hooks', stderr)).toBeNull();
+      expect(adapter.parseEvent('0', stderr)).toBeNull();
+      expect(adapter.parseEvent('Error: no rollout found for thread id thread-1', stderr))
+        .toMatchObject({ type: 'error', message: 'no rollout found for thread id thread-1' });
+    });
+
     it('parses message events', () => {
       const result = adapter.parseEvent(
         JSON.stringify({ type: 'message', content: 'Response text' }),

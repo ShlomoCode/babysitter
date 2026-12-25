@@ -208,7 +208,7 @@ export class CodexAdapter extends BaseAgentAdapter {
   parseEvent(line: string, context: ParseContext): AgentEvent | AgentEvent[] | null {
     const parsed = this.parseJsonLine(line);
     if (parsed == null || typeof parsed !== 'object') {
-      return context.outputFormat === 'text' ? this.parsePlaintextEvent(line, context) : null;
+      return this.parseNonJsonStreamLine(line, context);
     }
 
     const obj = parsed as Record<string, unknown>;

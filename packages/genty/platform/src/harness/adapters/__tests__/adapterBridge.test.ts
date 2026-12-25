@@ -282,16 +282,6 @@ describe("invokeViaAgentMux with an output schema", () => {
     };
   }
 
-  it("counts a resume that fails after codex's stdin notice as one that never started", async () => {
-    const run = vi.fn().mockReturnValueOnce(handleFor([
-      makeEvent({ type: "text_delta", delta: "Reading additional input from stdin...", accumulated: "Reading additional input from stdin..." }),
-      makeEvent({ type: "error", message: "no rollout found for thread id thread-1" }),
-    ], 1));
-    const result = await invokeViaAgentMux({ run }, "codex", { prompt: "go", sessionId: "thread-1" });
-
-    expect(result.resumeStartupFailed).toBe(true);
-  });
-
   it("returns the object claude validated, not the streamed prose", async () => {
     const client = createMockClient([
       makeEvent({ type: "text_delta", delta: "Sure, here it is.", accumulated: "Sure, here it is." }),
@@ -330,8 +320,6 @@ describe("invokeViaAgentMux with an output schema", () => {
     const run = vi.fn()
       .mockReturnValueOnce(handleFor([
         makeEvent({ type: "session_start", sessionId: "thread-1" }),
-        // Codex's stderr notice, parsed as text before the API rejects the schema.
-        makeEvent({ type: "text_delta", delta: "Reading additional input from stdin...", accumulated: "Reading additional input from stdin..." }),
         makeEvent({
           type: "error",
           message: "Invalid schema for response_format 'codex_output_schema': 'schema.additionalProperties' is required",

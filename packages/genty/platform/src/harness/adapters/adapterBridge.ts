@@ -101,7 +101,9 @@ function errorMessageOf(data: Record<string, unknown>): string | undefined {
   if (error && typeof error === "object" && typeof (error as Record<string, unknown>)["message"] === "string") {
     return (error as Record<string, unknown>)["message"] as string;
   }
-  return typeof data["message"] === "string" ? data["message"] : undefined;
+  if (typeof data["message"] === "string") return data["message"];
+  const stderr = data["stderr"];
+  return typeof stderr === "string" && stderr.trim() ? stderr.trim() : undefined;
 }
 
 /**
@@ -120,12 +122,6 @@ const NATIVE_OUTPUT_SCHEMA: Readonly<Record<string, "structured-output" | "final
  * OpenAI strict mode ("Invalid schema for response_format"), or an older CLI's unknown flag.
  */
 const SCHEMA_REJECTION = /json[-_ ]?schema|output[-_ ]?schema|input_schema|response_format/i;
-
-/**
- * Codex prints this on stderr before it opens a session, and it arrives as a text delta: it is not
- * the agent working, so a resume that fails after it still falls back to a fresh run.
- */
-const CODEX_STDIN_NOTICE = /^\s*Reading additional input from stdin\.*\s*$/;
 
 export async function invokeViaAgentMux(
   client: AgentMuxClient,
@@ -198,7 +194,6 @@ export async function invokeViaAgentMux(
   let sessionCaptureFailed = false;
   let reportedStructuredOutput: unknown;
   let finalMessage = "";
-  let crashOutput = "";
   let usedTools = false;
 
   const eventSource: AsyncIterable<AdapterAgentEvent> =
@@ -218,8 +213,7 @@ export async function invokeViaAgentMux(
       }
       const text = rawEvent.delta || rawEvent.text || rawEvent.accumulated;
       if (rawEvent.type === "tool_call_start" || rawEvent.type === "tool_result" ||
-          ((rawEvent.type === "text_delta" || rawEvent.type === "thinking_delta") &&
-            Boolean(text) && !CODEX_STDIN_NOTICE.test(String(text)))) {
+          ((rawEvent.type === "text_delta" || rawEvent.type === "thinking_delta") && Boolean(text))) {
         madeProgress = true;
       }
       if (rawEvent.type === "tool_call_start" || rawEvent.type === "tool_result") usedTools = true;
@@ -229,9 +223,6 @@ export async function invokeViaAgentMux(
       if (rawEvent.type === "text_delta") {
         const text = rawEvent.accumulated ?? rawEvent.delta;
         if (typeof text === "string") finalMessage = text;
-      }
-      if (rawEvent.type === "crash" && typeof rawEvent.stderr === "string") {
-        crashOutput += rawEvent.stderr;
       }
       const mapped = mapAmuxEvent(rawEvent);
       if (!mapped) continue;
@@ -282,12 +273,11 @@ export async function invokeViaAgentMux(
 
   // The prompt still asks for the JSON, so the task can go on without the native schema. The
   // retry keeps options.sessionId, so a rejected resume continues the same session. A rejection
-  // comes before any tool runs, but not before text: codex's stderr notice "Reading additional
-  // input from stdin..." arrives as a text delta, so madeProgress cannot tell.
-  const rejection = [...errorMessages, crashOutput].join("\n");
-  if (nativeSchema && !success && !usedTools && SCHEMA_REJECTION.test(rejection)) {
+  // comes before any tool runs, but not always before text: claude reports an API error as an
+  // assistant message.
+  if (nativeSchema && !success && !usedTools && SCHEMA_REJECTION.test(failureText)) {
     process.stderr.write(
-      `[genty] ${harness} rejected the output schema; retrying with the schema in the prompt only: ${rejection.trim().split("\n")[0]}\n`,
+      `[genty] ${harness} rejected the output schema; retrying with the schema in the prompt only: ${failureText.trim().split("\n")[0]}\n`,
     );
     return invokeViaAgentMux(client, harness, { ...options, outputSchema: undefined }, onEvent);
   }

@@ -178,22 +178,36 @@ export abstract class BaseAgentAdapter implements SubprocessAdapter {
       } as AgentEvent;
     }
 
-    if ((context.source === 'stderr' || /^error([:.\s]|$)/i.test(cleaned)) && /^error([:.\s]|$)/i.test(cleaned)) {
-      return {
-        ...base,
-        type: 'error',
-        code: 'INTERNAL' as const,
-        message: cleaned.replace(/^error([:.\s-]*)/i, '').trim() || cleaned,
-        recoverable: false,
-      } as AgentEvent;
-    }
-
-    return {
+    return this.parseErrorLine(line, context) ?? {
       ...base,
       type: 'text_delta',
       delta: cleaned,
       accumulated: cleaned,
     } as AgentEvent;
+  }
+
+  /** An `error` event for a line that starts with "error", otherwise null. */
+  protected parseErrorLine(line: string, context: ParseContext): AgentEvent | null {
+    const cleaned = this.stripAnsi(line).replace(/\r/g, '').trim();
+    if (!/^error([:.\s]|$)/i.test(cleaned)) return null;
+    return {
+      runId: context.runId,
+      agent: this.agent,
+      timestamp: Date.now(),
+      type: 'error',
+      code: 'INTERNAL' as const,
+      message: cleaned.replace(/^error([:.\s-]*)/i, '').trim() || cleaned,
+      recoverable: false,
+    } as AgentEvent;
+  }
+
+  /**
+   * A line that is not a JSON event, from a CLI that streams its events as JSON on stdout. Its
+   * stderr carries diagnostics, never the agent's words, so a stderr line is an error or nothing.
+   */
+  protected parseNonJsonStreamLine(line: string, context: ParseContext): AgentEvent | null {
+    if (context.source === 'stderr') return this.parseErrorLine(line, context);
+    return context.outputFormat === 'text' ? this.parsePlaintextEvent(line, context) : null;
   }
 
   protected buildPromptTransport(options: RunOptions): { prompt: string; stdin?: string } {
