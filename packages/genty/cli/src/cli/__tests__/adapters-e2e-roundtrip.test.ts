@@ -90,7 +90,7 @@ describe("E2E: genty <-> adapters round-trip", () => {
     expect(result.output).toBe("I will fix the bug.");
     expect(result.totalCost).toBe(0.02);
     expect(result.events).toHaveLength(7);
-    expect(result.sessionId).toBe("test-session-123");
+    expect(result.sessionId).toBe("sess-1");
     expect(result.harness).toBe("claude-code");
     expect(result.exitCode).toBe(0);
 
