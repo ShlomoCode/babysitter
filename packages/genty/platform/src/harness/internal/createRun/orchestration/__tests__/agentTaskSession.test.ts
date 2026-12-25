@@ -118,6 +118,7 @@ describe("delegated agent task sessions", () => {
     expect(initialOptions).toMatchObject({ prompt: "original task prompt", model: "selected-model", thinkingEffort: "high", timeout: 30_000, nonInteractive: true });
     expect(replayOptions).toMatchObject({ agent: harness === "codex" ? "codex" : "claude", sessionId, model: "selected-model", thinkingEffort: "high", timeout: 30_000, nonInteractive: true });
     expect(replayOptions.prompt).toContain("Continue the same task");
+    expect(replayOptions.prompt).toContain("git status");
     expect(replayOptions.prompt).toContain("Output schema:");
     expect(replayOptions.prompt).toContain("Output format: JSON");
     expect(JSON.parse(await fs.readFile(sessionFile, "utf8"))).toEqual(saved);

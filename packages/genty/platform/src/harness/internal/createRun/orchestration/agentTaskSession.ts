@@ -123,7 +123,10 @@ async function runAgentTaskSession(
     const agent = taskDef.agent as Record<string, unknown> | undefined;
     const outputFormat = (agent?.prompt as Record<string, unknown> | undefined)?.outputFormat;
     const nudge = [
-      "You were interrupted (the machine running you was replaced). Continue the same task from where you stopped; your earlier work in the files is intact. Finish with the required output.",
+      "You were interrupted (the machine running you was replaced) and this conversation continues on another machine.",
+      "The files may differ slightly from where you stopped: your last few minutes of edits can be missing, and a file you were writing can be partly written.",
+      "Before you continue, check the actual state: run `git status` and `git diff` in each repository you were changing, and read again any file you were in the middle of editing.",
+      "Then continue the same task from what you find. Finish with the required output.",
       ...buildStructuredAgentOutputInstructions(agent ?? {}),
       ...(typeof outputFormat === "string" ? [`Output format: ${outputFormat}`] : []),
     ].join("\n");
