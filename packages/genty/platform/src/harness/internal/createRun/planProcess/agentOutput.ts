@@ -137,14 +137,21 @@ export function extractJsonObjectFromText(text: string, wantObject = false): str
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const source = fenced?.[1]?.trim() ?? trimmed;
   // Log noise before the answer can hold braces that are not JSON (a tool's
-  // "AuthRequiredError { www_authenticate_header: ... }" line): skip a balanced
-  // value that does not parse and try the next one.
-  const balanced = extractFirstBalancedJson(source);
-  // Track the position explicitly: indexOf would find an earlier copy of a repeated
-  // value and loop forever. At most 50 tries, so a huge output cannot stall the run.
+  // "AuthRequiredError { www_authenticate_header: ... }" line, or a stray "["): skip a
+  // balanced value that does not parse, or a bracket that never closes, and try the next
+  // one. At most 50 tries, so a huge output cannot stall the run.
+  let balanced: string | null = null;
   let from = 0;
-  for (let tries = 0, candidate = balanced; candidate && tries < 50; tries += 1) {
-    const at = source.indexOf(candidate, from);
+  for (let tries = 0; tries < 50; tries += 1) {
+    const offset = source.slice(from).search(/[{[]/);
+    if (offset < 0) break;
+    const at = from + offset;
+    const candidate = extractFirstBalancedJson(source, at);
+    if (!candidate) {
+      from = at + 1;
+      continue;
+    }
+    balanced ??= candidate;
     let parsed: unknown;
     let valid = true;
     try {
@@ -156,10 +163,9 @@ export function extractJsonObjectFromText(text: string, wantObject = false): str
     // Braces that are not JSON may open a real value inside them; a value of the wrong kind
     // (an array in a log line) is skipped whole, so an object nested in it is not taken.
     from = valid ? at + candidate.length : at + 1;
-    candidate = extractFirstBalancedJson(source, from);
   }
   // The answer usually comes last: try the values that start nearest the end.
-  for (let tries = 0, pos = source.lastIndexOf("{"); pos >= 0 && tries < 50; tries += 1, pos = source.lastIndexOf("{", pos - 1)) {
+  for (let tries = 0, pos = source.lastIndexOf("{"); pos >= 0 && tries < 50; tries += 1, pos = pos > 0 ? source.lastIndexOf("{", pos - 1) : -1) {
     const candidate = extractFirstBalancedJson(source, pos);
     if (!candidate || pos + candidate.length !== source.lastIndexOf("}") + 1) continue;
     try {

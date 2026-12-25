@@ -49,6 +49,12 @@ describe("coerceAgentResultValue", () => {
     expect(coerceAgentResultValue(taskDef, output)).toEqual({ status: "done" });
   });
 
+  it("finds a large answer after a bracket in the log that never closes", () => {
+    const answer = { status: "done", items: Array.from({ length: 60 }, (_, i) => ({ i })) };
+    const output = `warn: unclosed [ in tool log\n${JSON.stringify(answer)}`;
+    expect(coerceAgentResultValue(taskDef, output)).toEqual(answer);
+  });
+
   it("passes through raw output when no outputSchema is declared", () => {
     expect(coerceAgentResultValue({ agent: {} }, "plain text")).toBe("plain text");
   });
