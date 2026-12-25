@@ -130,6 +130,25 @@ describe('CodexAdapter', () => {
       if (process.platform !== 'win32') expect((await fs.stat(path.dirname(file))).mode & 0o077).toBe(0);
     });
 
+    it.skipIf(process.platform === 'win32')('writes the schema to a fresh private folder when its folder path is taken', async () => {
+      const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-schema-tmp-'));
+      const previous = process.env['TMPDIR'];
+      process.env['TMPDIR'] = tmp;
+      try {
+        await fs.writeFile(path.join(tmp, `codex-output-schemas-${process.getuid!()}`), 'planted');
+        const schema = { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'], additionalProperties: false };
+        const result = adapter.buildSpawnArgs({ agent: 'codex', prompt: 'Test', nonInteractive: true, outputSchema: schema });
+
+        const file = result.args[result.args.indexOf('--output-schema') + 1]!;
+        expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual(schema);
+        expect((await fs.stat(path.dirname(file))).mode & 0o077).toBe(0);
+      } finally {
+        if (previous === undefined) delete process.env['TMPDIR'];
+        else process.env['TMPDIR'] = previous;
+        await fs.rm(tmp, { recursive: true, force: true });
+      }
+    });
+
     it('bypasses approvals for yolo mode', () => {
       const result = adapter.buildSpawnArgs({
         agent: 'codex',

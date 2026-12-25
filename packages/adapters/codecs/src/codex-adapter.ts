@@ -42,7 +42,11 @@ import { readAuthConfigIdentity } from './auth-config.js';
 function outputSchemaDir(): string {
   const uid = process.getuid?.();
   const dir = path.join(os.tmpdir(), `codex-output-schemas-${uid ?? 'user'}`);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    fs.mkdirSync(dir, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
   // Windows has no uid and its temporary folder is the user's own already.
   if (uid === undefined) return dir;
   const stat = fs.lstatSync(dir);
