@@ -103,15 +103,14 @@ describe('CodexAdapter', () => {
       expect(result.args).toContain('o4-mini');
     });
 
-    it('maps the thinking effort to model_reasoning_effort', () => {
+    it.each(['low', 'medium', 'high', 'xhigh', 'max'] as const)('passes the thinking effort %s to model_reasoning_effort as named', (effort) => {
       const result = adapter.buildSpawnArgs({
         agent: 'codex',
         prompt: 'Test', nonInteractive: true,
-        thinkingEffort: 'max',
+        thinkingEffort: effort,
       });
 
-      // Codex has no "max"; xhigh is its highest level.
-      expect(result.args).toContain('model_reasoning_effort="xhigh"');
+      expect(result.args).toContain(`model_reasoning_effort="${effort}"`);
     });
 
     it('hands the output schema to exec resume as a file holding it', async () => {

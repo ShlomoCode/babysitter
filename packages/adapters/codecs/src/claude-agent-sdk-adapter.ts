@@ -626,7 +626,7 @@ export class ClaudeAgentSdkAdapter extends BaseProgrammaticAdapter {
     }
 
     if (options.thinkingEffort) {
-      sdkOptions.effort = options.thinkingEffort === 'max' ? 'max' : options.thinkingEffort;
+      sdkOptions.effort = options.thinkingEffort;
     }
 
     return sdkOptions;

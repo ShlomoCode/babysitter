@@ -51,7 +51,7 @@ declare module '@anthropic-ai/claude-agent-sdk' {
       type: 'enabled';
       budgetTokens?: number;
     };
-    effort?: 'low' | 'medium' | 'high' | 'max';
+    effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   };
 
   export type Query = AsyncIterable<SDKMessage> & {

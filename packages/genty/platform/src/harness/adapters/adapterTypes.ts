@@ -8,6 +8,8 @@
  * @module harness/adapters/adapterTypes
  */
 
+import type { ThinkingEffort } from "../types";
+
 // ---------------------------------------------------------------------------
 // Run options
 // ---------------------------------------------------------------------------
@@ -19,7 +21,7 @@ export interface AgentMuxRunOptions {
   agent: string;
   prompt: string;
   model?: string;
-  thinkingEffort?: "low" | "medium" | "high" | "max";
+  thinkingEffort?: ThinkingEffort;
   outputSchema?: Record<string, unknown>;
   cwd?: string;
   sessionId?: string;

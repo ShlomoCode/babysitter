@@ -12,8 +12,9 @@ import type { RuntimeHookCapabilities } from './runtime-hooks.js';
 // ThinkingEffortLevel
 // ---------------------------------------------------------------------------
 
-/** Discrete thinking effort levels supported by agents. */
-export type ThinkingEffortLevel = 'low' | 'medium' | 'high' | 'max';
+/** Discrete thinking effort levels supported by agents, lowest first. Each harness gets the level as named. */
+export const THINKING_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type ThinkingEffortLevel = (typeof THINKING_EFFORT_LEVELS)[number];
 
 /** Normalized request/transport protocol used to talk to a model. */
 export type ModelProtocol = 'chat' | 'responses' | 'messages' | 'custom';

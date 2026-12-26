@@ -100,6 +100,10 @@ export interface StreamingOutputOptions {
   onLine?: StreamingLineCallback;
 }
 
+/** Thinking effort levels a task may name (execution.effort), lowest first. Each harness gets the level as named. */
+export const THINKING_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type ThinkingEffort = (typeof THINKING_EFFORTS)[number];
+
 /** Options for programmatically invoking a harness CLI. */
 export interface HarnessInvokeOptions {
   /** Existing harness session to resume. */
@@ -115,7 +119,7 @@ export interface HarnessInvokeOptions {
   /** Maximum execution time in milliseconds. */
   timeout?: number;
   /** Thinking effort level, for harnesses that support one. */
-  thinkingEffort?: "low" | "medium" | "high" | "max";
+  thinkingEffort?: ThinkingEffort;
   /** Whether to use RPC/structured-output mode. */
   rpc?: boolean;
   /** Additional environment variables passed to the child process. */

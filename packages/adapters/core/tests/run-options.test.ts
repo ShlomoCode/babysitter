@@ -219,6 +219,7 @@ describe('validateRunOptions', () => {
   describe('thinkingEffort', () => {
     it('accepts low', () => { expect(() => validateRunOptions(valid({ thinkingEffort: 'low' }))).not.toThrow(); });
     it('accepts max', () => { expect(() => validateRunOptions(valid({ thinkingEffort: 'max' }))).not.toThrow(); });
+    it('accepts xhigh', () => { expect(() => validateRunOptions(valid({ thinkingEffort: 'xhigh' }))).not.toThrow(); });
     it('rejects invalid', () => { expect(() => validateRunOptions(valid({ thinkingEffort: 'ultra' as 'low' }))).toThrow(ValidationError); });
   });
 

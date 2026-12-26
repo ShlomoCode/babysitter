@@ -7,7 +7,7 @@ import { statSync } from "node:fs";
 import * as path from "node:path";
 import { invokeAgentTaskSession } from "./agentTaskSession";
 import { invokeHarness } from "../../../invoker";
-import type { HarnessInvokeOptions, StreamingOutputOptions } from "../../../types";
+import { THINKING_EFFORTS, type ThinkingEffort, type StreamingOutputOptions } from "../../../types";
 import {
   WORKER_TIMEOUT_MS,
   compressInternalHarnessPrompt,
@@ -121,9 +121,6 @@ export async function invokePromptEffect(
   };
 }
 
-type ThinkingEffort = NonNullable<HarnessInvokeOptions["thinkingEffort"]>;
-const THINKING_EFFORTS: readonly string[] = ["low", "medium", "high", "max"];
-
 function taskExecution(
   action: EffectAction,
 ): { model?: string; timeout?: number; thinkingEffort?: ThinkingEffort } {
@@ -133,7 +130,7 @@ function taskExecution(
   return {
     model: typeof execution?.model === "string" ? execution.model : undefined,
     timeout: typeof timeout === "number" ? timeout : undefined,
-    thinkingEffort: THINKING_EFFORTS.includes(execution?.effort as string)
+    thinkingEffort: (THINKING_EFFORTS as readonly unknown[]).includes(execution?.effort)
       ? (execution?.effort as ThinkingEffort)
       : undefined,
   };

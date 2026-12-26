@@ -19,6 +19,7 @@ import type {
   ValidationFieldError,
 } from './types.js';
 import type { RuntimeHooks } from './runtime-hooks.js';
+import { THINKING_EFFORT_LEVELS, type ThinkingEffortLevel } from './capabilities.js';
 import { ValidationError } from './errors.js';
 import type { InvocationMode } from './invocation.js';
 import {
@@ -73,7 +74,7 @@ export interface RunOptions {
   // --- Thinking ---
 
   /** Thinking effort level. */
-  thinkingEffort?: 'low' | 'medium' | 'high' | 'max';
+  thinkingEffort?: ThinkingEffortLevel;
 
   /** Thinking budget in tokens. Must be >= 1024. */
   thinkingBudgetTokens?: number;
@@ -455,9 +456,8 @@ export function validateRunOptions(options: RunOptions): void {
   }
 
   if (options.thinkingEffort !== undefined) {
-    const valid = ['low', 'medium', 'high', 'max'];
-    if (!valid.includes(options.thinkingEffort)) {
-      errors.push({ field: 'thinkingEffort', message: 'must be one of: low, medium, high, max', received: options.thinkingEffort, expected: "'low' | 'medium' | 'high' | 'max'" });
+    if (!(THINKING_EFFORT_LEVELS as readonly string[]).includes(options.thinkingEffort)) {
+      errors.push({ field: 'thinkingEffort', message: `must be one of: ${THINKING_EFFORT_LEVELS.join(', ')}`, received: options.thinkingEffort, expected: THINKING_EFFORT_LEVELS.map((l) => `'${l}'`).join(' | ') });
     }
   }
 

@@ -8,6 +8,7 @@
  */
 
 import type { ErrorCode, ValidationFieldError } from './types.js';
+import { THINKING_EFFORT_LEVELS } from './capabilities.js';
 import { ValidationError } from './errors.js';
 
 /** Valid ErrorCode values for retryOn validation. */
@@ -136,9 +137,8 @@ export function validateProfileData(data: Record<string, unknown>): void {
     }
   }
   if (data['thinkingEffort'] !== undefined) {
-    const valid = ['low', 'medium', 'high', 'max'];
-    if (!valid.includes(data['thinkingEffort'] as string)) {
-      allowedErrors.push({ field: 'thinkingEffort', message: 'must be one of: low, medium, high, max', received: data['thinkingEffort'], expected: "'low' | 'medium' | 'high' | 'max'" });
+    if (!(THINKING_EFFORT_LEVELS as readonly string[]).includes(data['thinkingEffort'] as string)) {
+      allowedErrors.push({ field: 'thinkingEffort', message: `must be one of: ${THINKING_EFFORT_LEVELS.join(', ')}`, received: data['thinkingEffort'], expected: THINKING_EFFORT_LEVELS.map((l) => `'${l}'`).join(' | ') });
     }
   }
   if (data['stream'] !== undefined) {

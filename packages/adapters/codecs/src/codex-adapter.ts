@@ -181,9 +181,7 @@ export class CodexAdapter extends BaseAgentAdapter {
       args.push('--model', options.model);
     }
     if (options.thinkingEffort) {
-      // Codex has no "max"; xhigh is its highest reasoning effort.
-      const effort = options.thinkingEffort === 'max' ? 'xhigh' : options.thinkingEffort;
-      args.push('-c', `model_reasoning_effort="${effort}"`);
+      args.push('-c', `model_reasoning_effort="${options.thinkingEffort}"`);
     }
 
     if (options.approvalMode === 'yolo') {

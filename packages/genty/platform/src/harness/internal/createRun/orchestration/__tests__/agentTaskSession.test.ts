@@ -125,6 +125,18 @@ describe("delegated agent task sessions", () => {
     expect(JSON.parse(await fs.readFile(sessionFile, "utf8"))).toEqual(saved);
   });
 
+  it.each(["low", "medium", "high", "xhigh", "max"])("hands the task's effort %s to the harness as named", async (effort) => {
+    const root = await workspace();
+    const client = clientWithRuns([{ events: events(event("session_start", { sessionId: "s1" }), event("text_delta", { text: '{"status":"ok"}' })), exitCode: 0 }]);
+    vi.mocked(getAgentMuxClient).mockResolvedValue(client);
+    const task = action();
+    (task.taskDef as unknown as { execution: { effort: string } }).execution.effort = effort;
+
+    await invokeAgentHarness(task, "codex", "original task prompt", { runDir: root });
+
+    expect(runOptions(client)[0]?.thinkingEffort).toBe(effort);
+  });
+
   it("starts fresh when saved metadata has no local transcript", async () => {
     const root = await workspace();
     const taskDir = path.join(root, "tasks", "effect-1");

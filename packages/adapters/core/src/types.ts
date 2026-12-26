@@ -5,6 +5,8 @@
  * used across the adapters system.
  */
 
+import type { ThinkingEffortLevel } from './capabilities.js';
+
 // ---------------------------------------------------------------------------
 // Agent Names (§1.4)
 // ---------------------------------------------------------------------------
@@ -264,7 +266,7 @@ export interface ProfileData {
   maxTurns?: number;
 
   /** Thinking effort level. */
-  thinkingEffort?: 'low' | 'medium' | 'high' | 'max';
+  thinkingEffort?: ThinkingEffortLevel;
 
   /** Thinking budget in tokens. */
   thinkingBudgetTokens?: number;
